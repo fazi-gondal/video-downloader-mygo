@@ -4,6 +4,8 @@ All notable user-visible changes are recorded here. Release tags use the version
 
 ## [Unreleased]
 
+## [3.4.0] - 2026-12-03
+
 ### Added
 
 - **Page extractor**: recover every video from pages yt-dlp reports as
@@ -64,9 +66,10 @@ All notable user-visible changes are recorded here. Release tags use the version
 
 ### Security
 
-- ARY Plus now requires a user-provided API key. The bundled third-party key was
-  removed; the key is stored in the local settings file (owner-only) and excluded
-  from exported settings. `ARYPLUS_API_KEY` still overrides it.
+- ARY Plus includes a built-in default public API key so downloads work out of
+  the box, while supporting optional custom keys in Settings → ARY Plus (with a
+  Restore default button), stored locally (owner-only) and excluded from exported
+  settings. `ARYPLUS_API_KEY` still overrides it.
 - The page extractor now uses the thumbnail loader's public-destination guard:
   loopback, private, link-local, localhost, and reserved destinations are
   rejected, DNS results are pinned, and every redirect is rechecked (limit 10).
