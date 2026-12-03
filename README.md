@@ -346,10 +346,10 @@ writes inside the `.app` bundle.
 
 The bundled ARY Plus extractor supports aryplus.tv episode URLs and series
 playlists, multi-quality HLS streams up to 4K, thumbnails, and DRM checks.
-ARY Plus is optional and requires your own API key: add it in Settings →
-ARY Plus (stored locally and excluded from exported settings) or set
-`ARYPLUS_API_KEY`. No third-party key is bundled. `ARYPLUS_API_BASE` can
-select a compatible API endpoint.
+A default public API key is bundled so ARY Plus works out of the box; you can
+optionally override it in Settings → ARY Plus (stored locally and excluded from
+exported settings) or via `ARYPLUS_API_KEY`. `ARYPLUS_API_BASE` can select a
+compatible API endpoint.
 
 ## Using the application
 

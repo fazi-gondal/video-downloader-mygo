@@ -534,15 +534,6 @@ func pageContentWidth(c *ui.Context) float32 {
 	return width
 }
 
-// openExtractorFor points Home at a page whose direct link is no longer usable.
-func (a *App) openExtractorFor(pageURL string) {
-	a.extractInput = pageURL
-	a.extractOpen = true
-	a.page = PageDashboard
-	a.showToast(a.tr("history.requeueExpired"))
-	a.invalidate()
-}
-
 // buildBestQualityRequest builds a request that ignores whatever the download
 // options page was last set to: "Download all (best quality)" must not inherit
 // a stale audio-only mode, height cap, or explicit format id.

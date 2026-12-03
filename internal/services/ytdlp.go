@@ -176,7 +176,7 @@ func (s *YtDlpService) Analyze(ctx context.Context, url string) (any, error) {
 }
 
 func (s *YtDlpService) analyzeArgs(url string) []string {
-	args := s.baseArgsForURL(url, isCookieFreeURL(url))
+	args := s.baseArgsForURL(isCookieFreeURL(url))
 	args = append(args,
 		"--dump-single-json",
 		"--flat-playlist",
@@ -266,7 +266,7 @@ func validateYtDlpURL(rawURL string) error {
 }
 
 func (s *YtDlpService) fetchFormatsArgs(url string) []string {
-	args := s.baseArgsForURL(url, isCookieFreeURL(url))
+	args := s.baseArgsForURL(isCookieFreeURL(url))
 	return append(args,
 		"--dump-single-json",
 		"--no-download",
@@ -723,14 +723,14 @@ func subtitleDownloadEnabled(req models.DownloadRequest, settings config.AppSett
 }
 
 func (s *YtDlpService) baseArgs() []string {
-	return s.baseArgsForURL("", false)
+	return s.baseArgsForURL(false)
 }
 
 func (s *YtDlpService) baseArgsForRequest(req models.DownloadRequest) []string {
-	return s.baseArgsForURL(req.URL, req.NoCookies || isCookieFreeURL(req.URL))
+	return s.baseArgsForURL(req.NoCookies || isCookieFreeURL(req.URL))
 }
 
-func (s *YtDlpService) baseArgsForURL(rawURL string, noCookies bool) []string {
+func (s *YtDlpService) baseArgsForURL(noCookies bool) []string {
 	st := s.appSettings()
 	args := []string{
 		"--prefer-free-formats",

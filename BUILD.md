@@ -11,8 +11,8 @@ This repository is a native-UI MyGo application. It has no Bun, Vite, or web fro
   `resources/<platform>/bin`. On macOS, FFmpeg is not bundled: use the Home
   setup card (Homebrew or a pinned static build), install it yourself, or set
   its path in Settings → Tools.
-- ARY Plus is optional and requires a user-provided API key. Add it in
-  Settings → ARY Plus or set `ARYPLUS_API_KEY`; no third-party key is bundled.
+- ARY Plus includes a bundled default public API key out of the box. You can
+  optionally override it in Settings → ARY Plus or set `ARYPLUS_API_KEY`.
   `ARYPLUS_API_BASE` can select a compatible API endpoint.
 - TikTok, Instagram, X/Twitter, and YouTube Shorts downloads do not require a
   cookies file or browser-cookie configuration. The direct flow uses yt-dlp's

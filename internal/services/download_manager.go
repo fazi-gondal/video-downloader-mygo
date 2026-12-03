@@ -196,14 +196,15 @@ func (m *DownloadManager) Cancel(id string) {
 	}
 	task.Cancel()
 	state := task.StateValue()
-	if state == models.StatePaused {
+	switch state {
+	case models.StatePaused:
 		if cleaner, ok := m.engine.(partialDownloadCleaner); ok {
 			cleaner.DiscardPartial(task)
 		}
 		task.SetState(models.StateCancelled)
 		m.emit(EventTaskState, task, nil)
 		m.emit(EventTaskFinished, task, nil)
-	} else if state == models.StatePending {
+	case models.StatePending:
 		task.SetState(models.StateCancelled)
 		m.emit(EventTaskState, task, nil)
 		m.emit(EventTaskFinished, task, nil)

@@ -20,6 +20,7 @@ import (
 
 const (
 	aryPlusDefaultAPIBase = "https://be.aryplus.tv"
+	aryPlusDefaultAPIKey  = "ak_37515186786306625012043079404171"
 )
 
 var (
@@ -30,8 +31,7 @@ var (
 	aryPlusUserKey string
 )
 
-// ErrAryPlusAPIKeyMissing is returned when an ARY Plus URL is used without a
-// user-provided API key. No third-party credential is bundled with the app.
+// ErrAryPlusAPIKeyMissing is returned if no ARY Plus API key is available.
 var ErrAryPlusAPIKeyMissing = errors.New("ARY Plus API key is not configured; add it in Settings → ARY Plus or set ARYPLUS_API_KEY")
 
 // IsAryPlusURL reports whether rawURL is an ARY Plus episode or series URL.
@@ -71,8 +71,9 @@ func aryPlusAPIBase() string {
 	return aryPlusDefaultAPIBase
 }
 
-// SetAryPlusAPIKey updates the key used for ARY Plus API requests. The app
-// calls this from Settings; ARYPLUS_API_KEY still takes precedence for
+// SetAryPlusAPIKey updates the optional custom key used for ARY Plus API
+// requests. The app calls this from Settings; when empty, requests fall back to
+// the built-in public key. ARYPLUS_API_KEY still takes precedence for
 // development and portable setups.
 func SetAryPlusAPIKey(key string) {
 	aryPlusKeyMu.Lock()
@@ -85,8 +86,12 @@ func aryPlusAPIKey() string {
 		return key
 	}
 	aryPlusKeyMu.RLock()
-	defer aryPlusKeyMu.RUnlock()
-	return aryPlusUserKey
+	userKey := aryPlusUserKey
+	aryPlusKeyMu.RUnlock()
+	if userKey != "" {
+		return userKey
+	}
+	return aryPlusDefaultAPIKey
 }
 
 func aryPlusCallAPI(ctx context.Context, endpoint string, query url.Values) (map[string]any, error) {

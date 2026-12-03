@@ -3,7 +3,6 @@ package services
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -48,14 +47,31 @@ func TestAryPlusCallAPIUsesUserKey(t *testing.T) {
 	}
 }
 
-func TestAryPlusCallAPIRequiresUserKey(t *testing.T) {
+func TestAryPlusCallAPIUsesDefaultKey(t *testing.T) {
+	var gotAPIKey string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAPIKey = r.Header.Get("x-api-key")
+		w.Header().Set("Content-Type", "application/json")
+		if err := json.NewEncoder(w).Encode(map[string]bool{"ok": true}); err != nil {
+			t.Errorf("encode response: %v", err)
+		}
+	}))
+	defer server.Close()
+
+	t.Setenv("ARYPLUS_API_BASE", server.URL)
 	t.Setenv("ARYPLUS_API_KEY", "")
 	SetAryPlusAPIKey("")
 	t.Cleanup(func() { SetAryPlusAPIKey("") })
 
-	_, err := aryPlusCallAPI(context.Background(), "/test", url.Values{})
-	if !errors.Is(err, ErrAryPlusAPIKeyMissing) {
-		t.Fatalf("aryPlusCallAPI() error = %v, want ErrAryPlusAPIKeyMissing", err)
+	result, err := aryPlusCallAPI(context.Background(), "/test", url.Values{})
+	if err != nil {
+		t.Fatalf("aryPlusCallAPI() error = %v", err)
+	}
+	if result["ok"] != true {
+		t.Errorf("aryPlusCallAPI() result = %v, want ok=true", result)
+	}
+	if gotAPIKey != aryPlusDefaultAPIKey {
+		t.Errorf("x-api-key header = %q, want %q", gotAPIKey, aryPlusDefaultAPIKey)
 	}
 }
 
@@ -208,16 +224,38 @@ func TestFetchAryPlusSeriesPlaylistLive(t *testing.T) {
 	}
 }
 
-func TestResolveAryPlusEpisodeRequiresUserKey(t *testing.T) {
+func TestResolveAryPlusEpisodeUsesDefaultKey(t *testing.T) {
+	var gotAPIKey string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAPIKey = r.Header.Get("x-api-key")
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"episode": map[string]any{
+				"title":        "Episode 1",
+				"videoSource":  "https://cdn.example.com/stream.m3u8",
+				"videoLength":  120,
+				"seriesId":     map[string]any{"title": "Series"},
+			},
+		})
+	}))
+	defer server.Close()
+
+	t.Setenv("ARYPLUS_API_BASE", server.URL)
 	t.Setenv("ARYPLUS_API_KEY", "")
 	SetAryPlusAPIKey("")
 	t.Cleanup(func() { SetAryPlusAPIKey("") })
 
-	_, err := ResolveAryPlusEpisode(
+	ep, err := ResolveAryPlusEpisode(
 		context.Background(),
 		"https://aryplus.tv/video/v2/3/6a6e0b1e9bc4b079859bc14b/6a57868b5bf57c474cc00a50",
 	)
-	if !errors.Is(err, ErrAryPlusAPIKeyMissing) {
-		t.Fatalf("ResolveAryPlusEpisode() error = %v, want ErrAryPlusAPIKeyMissing", err)
+	if err != nil {
+		t.Fatalf("ResolveAryPlusEpisode() error = %v", err)
+	}
+	if gotAPIKey != aryPlusDefaultAPIKey {
+		t.Fatalf("x-api-key header = %q, want %q", gotAPIKey, aryPlusDefaultAPIKey)
+	}
+	if ep.Title != "Episode 1" {
+		t.Fatalf("Title = %q, want %q", ep.Title, "Episode 1")
 	}
 }

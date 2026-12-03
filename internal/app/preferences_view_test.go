@@ -236,3 +236,18 @@ func TestImportedSettingsKeepsLocalAryPlusKey(t *testing.T) {
 		t.Fatalf("imported key = %q, want the imported key", got.ARYPlusAPIKey)
 	}
 }
+
+func TestRestoreDefaultAryPlusKey(t *testing.T) {
+	a := &App{}
+	a.applySettings(config.AppSettings{ARYPlusAPIKey: "custom-user-key"})
+	if a.settingsDraft.ARYPlusAPIKey != "custom-user-key" {
+		t.Fatalf("draft key = %q, want custom-user-key", a.settingsDraft.ARYPlusAPIKey)
+	}
+
+	// Clearing the override and applying settings reverts to the built-in default.
+	a.settingsDraft.ARYPlusAPIKey = ""
+	a.applySettings(a.settingsDraft)
+	if a.settingsSnapshot().ARYPlusAPIKey != "" {
+		t.Fatalf("snapshot key = %q, want empty (using built-in default)", a.settingsSnapshot().ARYPlusAPIKey)
+	}
+}

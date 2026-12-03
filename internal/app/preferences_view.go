@@ -211,6 +211,12 @@ func (a *App) refinedSettingsPage(c *ui.Context) {
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, a.tr("settings.aryplus.key")).FontSize(12).TextColor(t.TextMuted).Width(86)
 				ui.TextInput(c, &a.settingsDraft.ARYPlusAPIKey).Grow(1).Password().Placeholder(a.tr("settings.aryplus.placeholder"))
+				if strings.TrimSpace(a.settingsDraft.ARYPlusAPIKey) != "" {
+					if ui.Button(c, a.tr("settings.aryplus.restore")).Clicked() {
+						a.settingsDraft.ARYPlusAPIKey = ""
+						a.invalidate()
+					}
+				}
 			})
 		})
 
