@@ -6,7 +6,7 @@ This repository is a native-UI MyGo application. It has no Bun, Vite, or web fro
 
 - Go 1.27.3, as declared in `go.mod`.
 - Git.
-- MyGo v0.10.0 through the pinned Go tool in `go.mod`.
+- MyGo v0.11.1 through the pinned Go tool in `go.mod`.
 - yt-dlp and, on Windows/Linux, FFmpeg/FFprobe on `PATH`, or downloaded into
   `resources/<platform>/bin`. On macOS, FFmpeg is not bundled: use the Home
   setup card (Homebrew or a pinned static build), install it yourself, or set

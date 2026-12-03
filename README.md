@@ -36,20 +36,22 @@ This project is the native Go/MyGo rewrite of [Video-Downloader](https://github.
 ### Screenshots
 
 ### Main Window & URL Extraction
+
 | Light Mode | Dark Mode |
 | :---: | :---: |
 | ![home](/resources/home.png) | ![home](/resources/home-dark.png) |
 
 ### Download Configuration & Multi-Track Selection
+
 | History | Multi-Audio & Subtitle Picker |
 | :---: | :---: |
-|![history](/resources/history-dark.png) | ![audio](/resources/audio.png) |
+| ![history](/resources/history-dark.png) | ![audio](/resources/audio.png) |
 
 ### Format Explorer Table & Settings
+
 | Format Explorer | Settings & Dependency Inspector |
 | :---: | :---: |
 | ![convert](/resources/convert.png) | ![setting](/resources/setting-dark.png) |
-
 
 ## Features
 
@@ -162,7 +164,7 @@ stream size, the app estimates it from bitrate and duration and displays `~`.
 
 - Go **1.27.3** or a compatible Go 1.27 toolchain. The version is declared in `go.mod`.
 - Git.
-- MyGo CLI **v0.10.0**, pinned as a Go tool in `go.mod`.
+- MyGo CLI **v0.11.1**, pinned as a Go tool in `go.mod`.
 - A C compiler is not required for normal MyGo builds; CI sets `CGO_ENABLED=0`.
 
 ### Runtime requirements
