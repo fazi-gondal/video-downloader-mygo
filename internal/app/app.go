@@ -82,6 +82,17 @@ type App struct {
 	closeApproved             atomic.Bool
 	trayMu                    sync.Mutex
 	tray                      *mygo.Tray
+	updaterEnabled            bool
+	autoCheckUpdates          bool
+	autoDownloadUpdates       bool
+	availableUpdateVer        string
+	updateDialogOpen          bool
+	updateStatus              updateDialogState
+	updateInfo                *mygo.Update
+	updateErr                 string
+	updateDownloaded          int64
+	updateTotal               int64
+	updateCancel              context.CancelFunc
 
 	page string
 
@@ -539,17 +550,28 @@ func (a *App) minimizeToTray() {
 		return
 	}
 
-	trayMenu := mygo.NewMenu([]*mygo.MenuItem{
+	items := []*mygo.MenuItem{
 		{
 			Label: "Show Video Downloader",
 			Click: func(_ *mygo.MenuItem, _ *mygo.Window) { a.showFromTray() },
 		},
-		mygo.Separator(),
-		{
-			Label: "Quit",
-			Click: func(_ *mygo.MenuItem, _ *mygo.Window) { a.quitFromTray() },
-		},
+	}
+	if a.updaterEnabled {
+		items = append(items, &mygo.MenuItem{
+			Label: "Check for Updates…",
+			Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
+				a.updateOnMain(func() {
+					a.showFromTray()
+					a.checkForUpdates()
+				})
+			},
+		})
+	}
+	items = append(items, mygo.Separator(), &mygo.MenuItem{
+		Label: "Quit",
+		Click: func(_ *mygo.MenuItem, _ *mygo.Window) { a.quitFromTray() },
 	})
+	trayMenu := mygo.NewMenu(items)
 
 	tray, err := mygo.NewTray(mygo.TrayOptions{
 		ID:      "vd-main",
@@ -874,6 +896,7 @@ func (a *App) View() {
 			a.toastBar()
 		})
 	})
+	a.updateDialog()
 }
 
 func (a *App) topBar() {

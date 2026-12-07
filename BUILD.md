@@ -159,9 +159,10 @@ Before creating the release tag:
 1. Confirm `mygo.json` contains version `3.4.0`.
 2. Confirm the About page displays `v3.4.0`.
 3. Update `CHANGELOG.md` with the release date and user-visible changes.
-4. Run the verification commands in this document and the packaging smoke builds.
-5. Review the working tree so downloaded helper binaries, credentials, cookies, and local settings are not included.
-6. Create and push the matching tag:
+4. Confirm `mygo.json` has `updates.publicKey` set and `MYGO_UPDATER_PRIVATE_KEY` is configured in GitHub Secrets so `release.yml` signs and uploads `update-*.json` manifests and deltas.
+5. Run the verification commands in this document and the packaging smoke builds.
+6. Review the working tree so downloaded helper binaries, credentials, cookies, and local settings are not included.
+7. Create and push the matching tag:
 
 ```bash
 git tag v3.4.0

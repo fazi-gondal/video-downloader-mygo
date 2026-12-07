@@ -14,6 +14,7 @@ func main() {
 		return
 	}
 	a := app.New()
+	a.EnableUpdater()
 	mygo.App.OnSecondInstance(func([]string, string) {
 		a.ShowMainWindow()
 	})

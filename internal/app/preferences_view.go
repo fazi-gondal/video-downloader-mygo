@@ -250,6 +250,26 @@ func (a *App) refinedSettingsPage() {
 			a.toolsCardContent()
 		})
 
+		settingsCard(appui.IconRefresh, a.trFn("settings.updates.title"), a.trFn("settings.updates.desc"), func() {
+			ui.Checkbox(a.sigs.autoCheckUpdates, a.tr("settings.updates.autoCheck")).OnChange(func() {
+				a.setAutomaticChecks(a.sigs.autoCheckUpdates.Peek())
+			})
+			ui.Checkbox(a.sigs.autoDownloadUpdates, a.tr("settings.updates.autoDownload")).OnChange(func() {
+				a.setAutomaticDownloads(a.sigs.autoDownloadUpdates.Peek())
+			})
+			ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+				ui.Button(a.trFn("settings.updates.check")).OnClick(func() {
+					a.checkForUpdates()
+				})
+				ui.Show(func() bool { return a.sigs.availableUpdateVer.Get() != "" }, func() {
+					ui.Text(func() string {
+						_ = a.sigs.lang.Get()
+						return a.tr("settings.updates.available", map[string]any{"version": a.sigs.availableUpdateVer.Get()})
+					}).Style(s.FontSize(12), s.TextColor(s.Palette.Accent))
+				})
+			})
+		})
+
 		ui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
 			ui.Button(a.trFn("Export settings")).OnClick(func() {
 				a.syncSignalsToSettingsDraft()
@@ -317,6 +337,10 @@ func (a *App) refinedAboutPage() {
 					// Version pill
 					ui.Row().Style(s.Background(s.Palette.SurfaceHover), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Radius(999), s.Padding(5, 14)).Children(func() {
 						ui.Text(a.trFn("v3.4.0 · Open-source media downloader")).Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(s.Palette.TextMuted))
+					})
+
+					ui.Button(a.trFn("settings.updates.check")).OnClick(func() {
+						a.checkForUpdates()
 					})
 
 					// Description

@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"slices"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/fazi-gondal/video-downloader-mygo/internal/models"
@@ -107,6 +108,16 @@ type appSignals struct {
 	settingsHeaders          *ui.Signal[string]
 	settingsSubtitleLangs    *ui.Signal[string]
 	settingsRateLimit        *ui.Signal[string]
+
+	autoCheckUpdates    *ui.Signal[bool]
+	autoDownloadUpdates *ui.Signal[bool]
+	availableUpdateVer  *ui.Signal[string]
+	updateDialogOpen    *ui.Signal[bool]
+	updateStatus        *ui.Signal[updateDialogState]
+	updateInfo          *ui.Signal[*mygo.Update]
+	updateErr           *ui.Signal[string]
+	updateDownloaded    *ui.Signal[int64]
+	updateTotal         *ui.Signal[int64]
 }
 
 func (a *App) ensureSignals() {
@@ -218,6 +229,16 @@ func (a *App) ensureSignals() {
 	a.sigs.settingsHeaders = ui.NewSignal(a.settingsHeaders)
 	a.sigs.settingsSubtitleLangs = ui.NewSignal(a.settingsSubtitleLangs)
 	a.sigs.settingsRateLimit = ui.NewSignal(a.settingsRateLimit)
+
+	a.sigs.autoCheckUpdates = ui.NewSignal(a.autoCheckUpdates)
+	a.sigs.autoDownloadUpdates = ui.NewSignal(a.autoDownloadUpdates)
+	a.sigs.availableUpdateVer = ui.NewSignal(a.availableUpdateVer)
+	a.sigs.updateDialogOpen = ui.NewSignal(a.updateDialogOpen)
+	a.sigs.updateStatus = ui.NewSignal(a.updateStatus)
+	a.sigs.updateInfo = ui.NewSignal(a.updateInfo)
+	a.sigs.updateErr = ui.NewSignal(a.updateErr)
+	a.sigs.updateDownloaded = ui.NewSignal(a.updateDownloaded)
+	a.sigs.updateTotal = ui.NewSignal(a.updateTotal)
 }
 
 // syncSignals pushes App's plain-field state into reactive signals.
@@ -334,6 +355,15 @@ func (a *App) syncSettingsDraftToSignals() {
 	a.sigs.settingsHeaders.Set(a.settingsHeaders)
 	a.sigs.settingsSubtitleLangs.Set(a.settingsSubtitleLangs)
 	a.sigs.settingsRateLimit.Set(a.settingsRateLimit)
+	a.sigs.autoCheckUpdates.Set(a.autoCheckUpdates)
+	a.sigs.autoDownloadUpdates.Set(a.autoDownloadUpdates)
+	a.sigs.availableUpdateVer.Set(a.availableUpdateVer)
+	a.sigs.updateDialogOpen.Set(a.updateDialogOpen)
+	a.sigs.updateStatus.Set(a.updateStatus)
+	a.sigs.updateInfo.Set(a.updateInfo)
+	a.sigs.updateErr.Set(a.updateErr)
+	a.sigs.updateDownloaded.Set(a.updateDownloaded)
+	a.sigs.updateTotal.Set(a.updateTotal)
 }
 
 func (a *App) syncSignalsToSettingsDraft() {

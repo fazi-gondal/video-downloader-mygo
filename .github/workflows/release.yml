@@ -146,7 +146,7 @@ jobs:
       - name: Build package
         env:
           GH_TOKEN: ${{ github.token }}
-          # MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
           CGO_ENABLED: "0"
         run: go tool mygo build -platform "${{ matrix.platform }}"
       - name: Upload package assets to draft release
@@ -171,7 +171,7 @@ jobs:
           assets=()
           while IFS= read -r -d '' file; do
             case "$file" in
-              *.exe|*.dmg|*.zip|*.tar.gz|*.deb|*.AppImage|*/install.sh|install.sh)
+              *.exe|*.dmg|*.zip|*.tar.gz|*.deb|*.AppImage|*/install.sh|install.sh|*/update-*.json|update-*.json|*.delta)
                 assets+=("$file")
                 ;;
             esac

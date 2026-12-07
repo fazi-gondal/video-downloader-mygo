@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -182,4 +183,23 @@ func TestHeroSetupSnapshot(t *testing.T) {
 	tt.SetLocale("zh-Hans")
 	tt.Frame()
 	saveSnapshot(t, "hero-setup.png", tt)
+}
+
+func TestUpdateDialogSnapshot(t *testing.T) {
+	a := &App{
+		lang:             "en",
+		updateDialogOpen: true,
+		updateStatus:     updateAvailable,
+		updateInfo: &mygo.Update{
+			Version: "3.5.0",
+			Notes:   "- In-app auto-updates\n- Nocturnal Studio update dialog",
+		},
+	}
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		c.SetTheme(appui.NativeTheme(true))
+		a.updateDialog()
+	}, 900, 620)
+	tt.Frame()
+	saveSnapshot(t, "update-dialog.png", tt)
 }

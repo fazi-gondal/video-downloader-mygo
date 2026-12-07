@@ -32,8 +32,11 @@ type AppSettings struct {
 	Language            string            `json:"language"`   // system | en | zh-Hans
 	YtDlpPath           string            `json:"ytdlp_path,omitempty"`
 	FFmpegPath          string            `json:"ffmpeg_path,omitempty"`
-	YtDlpManifestURL    string            `json:"ytdlp_manifest_url,omitempty"`
-	ARYPlusAPIKey       string            `json:"aryplus_api_key,omitempty"`
+	YtDlpManifestURL         string            `json:"ytdlp_manifest_url,omitempty"`
+	ARYPlusAPIKey            string            `json:"aryplus_api_key,omitempty"`
+	DisableAutoUpdateChecks  bool              `json:"disable_auto_update_checks,omitempty"`
+	AutoDownloadUpdates      bool              `json:"auto_download_updates,omitempty"`
+	SkippedUpdateVersion     string            `json:"skipped_update_version,omitempty"`
 }
 
 func DefaultSettings() AppSettings {
