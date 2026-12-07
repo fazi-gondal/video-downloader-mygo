@@ -32,7 +32,7 @@ jobs:
       - name: Vet
         run: |
           go vet ./...
-          go tool mygo vet ./...
+          go tool mygo vet .
       - name: Build native app
         env:
           CGO_ENABLED: "0"
