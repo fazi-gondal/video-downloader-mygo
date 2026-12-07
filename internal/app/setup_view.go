@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/fazi-gondal/video-downloader-mygo/internal/services"
@@ -20,6 +21,20 @@ import (
 
 // setupVisible reports whether the first-run setup card should be shown.
 func (a *App) setupVisible() bool {
+	if a.sigs.ready {
+		if a.sigs.setupDismissed.Get() {
+			return false
+		}
+		if a.sigs.toolInstallRunning.Get() {
+			return true
+		}
+		for _, check := range a.sigs.toolChecks.Get() {
+			if !check.OK {
+				return true
+			}
+		}
+		return false
+	}
 	if a.setupDismissed {
 		return false
 	}
@@ -36,26 +51,28 @@ func (a *App) setupVisible() bool {
 
 // setupCard is the focused first-run card on Home. It is the same card opened
 // by a blocked download or conversion.
-func (a *App) setupCard(c *ui.Context) {
-	ui.Column(c).FillWidth().MaxWidth(720).AlignSelf(ui.Center).Children(func() {
-		settingsCard(c, appui.IconDownload, a.tr("setup.title"), a.tr("setup.desc"), func() {
-			if len(a.toolChecks) == 0 {
-				ui.Text(c, a.tr("setup.checking")).FontSize(11).TextColor(c.Theme().TextMuted)
-				return
-			}
-			for _, check := range a.toolChecks {
-				a.setupToolRow(c, check)
-			}
-			a.setupActions(c)
+func (a *App) setupCard() {
+	a.ensureSignals()
+	ui.Column().Style(s.Width(s.Fill), s.MaxWidth(720), s.AlignSelf(s.Center)).Children(func() {
+		settingsCard(appui.IconDownload, a.trFn("setup.title"), a.trFn("setup.desc"), func() {
+			ui.Show(func() bool { return len(a.sigs.toolChecks.Get()) == 0 }, func() {
+				ui.Text(a.trFn("setup.checking")).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+			}, func() {
+				ui.For(a.sigs.toolChecks, func(c tools.Check) string { return c.Name }, func(check tools.Check) {
+					a.setupToolRow(check)
+				})
+				a.setupActions()
+			})
 		})
 	})
 }
 
-func (a *App) setupToolRow(c *ui.Context, check tools.Check) {
+func (a *App) setupToolRow(check tools.Check) {
+	c := ui.Current()
 	t := c.Theme()
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
-		ui.Text(c, check.Name).FontSize(13).Bold().Width(70)
-		ui.Column(c).Grow(1).Gap(1).Children(func() {
+	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10)).Children(func() {
+		ui.Text(check.Name).Style(s.FontSize(13), s.FontWeight(s.Bold), s.Width(70))
+		ui.Column().Style(s.Grow(1), s.Gap(1)).Children(func() {
 			version := check.Version
 			if version == "" {
 				version = "—"
@@ -64,99 +81,116 @@ func (a *App) setupToolRow(c *ui.Context, check tools.Check) {
 			if source := a.toolSourceLabel(check.Source); source != "" {
 				label = a.tr("settings.tools.versionSource", map[string]any{"version": version, "source": source})
 			}
-			ui.Text(c, label).FontSize(12).TextColor(t.TextMuted).Ellipsis("…")
+			ui.Text(label).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.Ellipsis("…"))
 			if check.Path != "" {
-				ui.Text(c, check.Path).FontSize(11).TextColor(t.TextMuted).Ellipsis("…")
+				ui.Text(check.Path).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.Ellipsis("…"))
 			}
 		})
 		status, color := a.toolStatusLabel(check, t)
-		ui.Row(c).Background(t.SurfaceHover).Border(1, t.Border).Radius(999).Padding(4, 10).Children(func() {
-			ui.Text(c, status).FontSize(11).Bold().TextColor(color)
+		ui.Row().Style(s.Background(s.Palette.SurfaceHover), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Radius(999), s.Padding(4, 10)).Children(func() {
+			ui.Text(status).Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(color))
 		})
-		if !a.toolInstallRunning {
-			if ui.Button(c, a.tr("setup.choose")).Clicked() {
+		ui.Show(func() bool { return !a.sigs.toolInstallRunning.Get() }, func() {
+			ui.Button(a.trFn("setup.choose")).OnClick(func() {
 				tool := check.Name
 				if tool == "ffprobe" {
 					tool = "ffmpeg"
 				}
 				go a.pickToolPath(tool)
-			}
-		}
+			})
+		})
 	})
 }
 
-func (a *App) toolInstallStatusRow(c *ui.Context) bool {
-	t := c.Theme()
-	if !a.toolInstallRunning {
-		if a.toolInstallErr != "" {
-			ui.Text(c, a.toolInstallErr).FontSize(11).TextColor(t.Danger).MaxWidth(680)
-		}
-		return false
-	}
-	ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-		ui.Spinner(c)
-		ui.Text(c, a.toolInstallStageText()).FontSize(12).TextColor(t.TextMuted).Grow(1)
-		if a.toolInstallTotal > 0 {
-			ui.Progress(c, float64(a.toolInstallDownloaded)/float64(a.toolInstallTotal)).Width(140)
-		}
-		if ui.Button(c, a.tr("setup.cancel")).Clicked() {
-			a.cancelToolInstall()
-		}
+func (a *App) toolInstallStatusBlock() {
+	ui.Show(a.sigs.toolInstallRunning, func() {
+		ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center)).Children(func() {
+			ui.Spinner()
+			ui.Text(func() string {
+				_ = a.sigs.toolInstallStage.Get()
+				_ = a.sigs.toolInstallName.Get()
+				_ = a.sigs.lang.Get()
+				return a.toolInstallStageText()
+			}).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.Grow(1))
+			ui.Show(func() bool { return a.sigs.toolInstallTotal.Get() > 0 }, func() {
+				ui.ProgressBar(func() float64 {
+					total := a.sigs.toolInstallTotal.Get()
+					if total <= 0 {
+						return 0
+					}
+					return float64(a.sigs.toolInstallDownloaded.Get()) / float64(total)
+				}).Style(s.Width(140))
+			})
+			ui.Button(a.trFn("setup.cancel")).OnClick(func() {
+				a.cancelToolInstall()
+			})
+		})
+		ui.Show(func() bool { return a.sigs.toolInstallErr.Get() != "" }, func() {
+			ui.Text(a.sigs.toolInstallErr).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.MaxWidth(680))
+		})
+	}, func() {
+		ui.Show(func() bool { return a.sigs.toolInstallErr.Get() != "" }, func() {
+			ui.Text(a.sigs.toolInstallErr).Style(s.FontSize(11), s.TextColor(s.Palette.Danger), s.MaxWidth(680))
+		})
 	})
-	if a.toolInstallErr != "" {
-		ui.Text(c, a.toolInstallErr).FontSize(11).TextColor(t.TextMuted).MaxWidth(680)
-	}
-	return true
 }
 
-func (a *App) setupActions(c *ui.Context) {
-	t := c.Theme()
-	if a.toolInstallStatusRow(c) {
-		return
-	}
-	ui.Row(c).FillWidth().Gap(8).Children(func() {
-		brew := services.HomebrewPath()
-		_, staticAvailable := services.StaticToolSource()
-		if a.setupFFmpegMissing() && !a.toolInstallSucceeded && (brew != "" || staticAvailable) {
-			label := a.tr("setup.download")
-			if brew != "" {
-				label = a.tr("setup.installBrew")
+func (a *App) setupActions() {
+	a.toolInstallStatusBlock()
+	ui.Show(func() bool { return !a.sigs.toolInstallRunning.Get() }, func() {
+		ui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+			brew := services.HomebrewPath()
+			_, staticAvailable := services.StaticToolSource()
+			ui.Show(func() bool {
+				_ = a.sigs.toolChecks.Get()
+				return a.setupFFmpegMissing() && !a.sigs.toolInstallSucceeded.Get() && (brew != "" || staticAvailable)
+			}, func() {
+				label := a.trFn("setup.download")
+				if brew != "" {
+					label = a.trFn("setup.installBrew")
+				}
+				ui.PrimaryButton(label).OnClick(func() {
+					a.startToolInstall(false)
+				})
+			})
+			ui.Show(func() bool {
+				return a.sigs.toolInstallErr.Get() != "" && brew != "" && staticAvailable && !a.sigs.toolInstallSucceeded.Get()
+			}, func() {
+				ui.Button(a.trFn("setup.download")).OnClick(func() {
+					a.startToolInstall(true)
+				})
+			})
+			ui.Button(a.trFn("settings.tools.updateYtDlp")).OnClick(func() {
+				a.startYtDlpUpdate(a.settingsSnapshot().YtDlpManifestURL)
+			})
+			ui.Button(a.trFn("setup.later")).OnClick(func() {
+				a.setupDismissed = true
+				a.invalidate()
+			})
+			ui.Button(a.trFn("settings.tools.recheck")).OnClick(func() {
+				a.refreshToolChecks()
+				a.invalidate()
+			})
+		})
+		ui.Dynamic(func() {
+			_ = a.sigs.toolChecks.Get()
+			_ = a.sigs.lang.Get()
+			if a.setupFFmpegMissing() && a.sigs.toolInstallSucceeded.Get() {
+				ui.Text(a.tr("settings.tools.checking")).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+			} else if a.setupFFmpegMissing() {
+				switch {
+				case services.HomebrewPath() != "":
+					ui.Text(a.tr("setup.brewDetected")).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+				default:
+					if _, ok := services.StaticToolSource(); ok {
+						ui.Text(a.tr("setup.staticFallback")).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+					} else {
+						ui.Text(a.tr("setup.installUnavailable")).Style(s.FontSize(11), s.TextColor(s.Palette.Danger))
+					}
+				}
 			}
-			if ui.PrimaryButton(c, label).Clicked() {
-				a.startToolInstall(false)
-			}
-		}
-		if a.toolInstallErr != "" && brew != "" && staticAvailable && !a.toolInstallSucceeded {
-			if ui.Button(c, a.tr("setup.download")).Clicked() {
-				a.startToolInstall(true)
-			}
-		}
-		if ui.Button(c, a.tr("settings.tools.updateYtDlp")).Clicked() {
-			a.startYtDlpUpdate(a.settingsSnapshot().YtDlpManifestURL)
-		}
-		if ui.Button(c, a.tr("setup.later")).Clicked() {
-			a.setupDismissed = true
-			a.invalidate()
-		}
-		if ui.Button(c, a.tr("settings.tools.recheck")).Clicked() {
-			a.refreshToolChecks()
-			a.invalidate()
-		}
+		})
 	})
-	if a.setupFFmpegMissing() && a.toolInstallSucceeded {
-		ui.Text(c, a.tr("settings.tools.checking")).FontSize(11).TextColor(t.TextMuted)
-	} else if a.setupFFmpegMissing() {
-		switch {
-		case services.HomebrewPath() != "":
-			ui.Text(c, a.tr("setup.brewDetected")).FontSize(11).TextColor(t.TextMuted)
-		default:
-			if _, ok := services.StaticToolSource(); ok {
-				ui.Text(c, a.tr("setup.staticFallback")).FontSize(11).TextColor(t.TextMuted)
-			} else {
-				ui.Text(c, a.tr("setup.installUnavailable")).FontSize(11).TextColor(t.Danger)
-			}
-		}
-	}
 }
 
 func (a *App) setupFFmpegMissing() bool {
@@ -199,7 +233,7 @@ func (a *App) toolSourceLabel(source string) string {
 	return ""
 }
 
-func (a *App) toolStatusLabel(check tools.Check, t *ui.Theme) (string, ui.Color) {
+func (a *App) toolStatusLabel(check tools.Check, t *ui.Theme) (string, s.Color) {
 	switch {
 	case check.OK:
 		return a.tr("settings.tools.available"), t.Success

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/fazi-gondal/video-downloader-mygo/internal/config"
@@ -33,10 +34,11 @@ func saveSnapshot(t *testing.T, name string, tt *ui.Tester) {
 
 func TestTopBarSnapshot(t *testing.T) {
 	a := &App{page: PageDashboard, lang: "zh-Hans"}
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(appui.NativeTheme(true))
-		ui.Column(c).Grow(1).Children(func() {
-			a.topBar(c)
+		ui.Column().Style(s.Grow(1)).Children(func() {
+			a.topBar()
 		})
 	}, 900, 80)
 	tt.Frame()
@@ -57,10 +59,11 @@ func TestSettingsSnapshot(t *testing.T) {
 		{Name: "ffmpeg", Path: "/opt/homebrew/bin/ffmpeg", Version: "7.1.1", OK: true, Source: "system"},
 		{Name: "ffprobe", Path: "/opt/homebrew/bin/ffprobe", Version: "7.1.1", OK: true, Source: "system"},
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(appui.NativeTheme(true))
-		ui.Column(c).Grow(1).Padding(16).Children(func() {
-			a.refinedSettingsPage(c)
+		ui.Column().Style(s.Grow(1), s.Padding(16)).Children(func() {
+			a.refinedSettingsPage()
 		})
 	}, 980, 1400)
 	tt.SetLocale("zh-Hans")
@@ -82,11 +85,12 @@ func TestToolsCardSnapshot(t *testing.T) {
 			OverridePath: "/Users/me/bin/ffprobe", OverrideOK: false,
 		},
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(appui.NativeTheme(true))
-		ui.Column(c).Grow(1).Padding(16).Children(func() {
-			settingsCard(c, appui.IconAbout, a.tr("settings.tools.title"), a.tr("settings.tools.desc"), func() {
-				a.toolsCardContent(c)
+		ui.Column().Style(s.Grow(1), s.Padding(16)).Children(func() {
+			settingsCard(appui.IconAbout, a.tr("settings.tools.title"), a.tr("settings.tools.desc"), func() {
+				a.toolsCardContent()
 			})
 		})
 	}, 900, 470)
@@ -95,13 +99,15 @@ func TestToolsCardSnapshot(t *testing.T) {
 	saveSnapshot(t, "tools.png", tt)
 }
 
-func heroShell(a *App, dark bool) func(c *ui.Context) {
-	return func(c *ui.Context) {
+func heroShell(a *App, dark bool) func() {
+	return func() {
+		c := ui.Current()
+		a.ensureSignals()
 		c.SetTheme(appui.NativeTheme(dark))
-		ui.Row(c).Fill().Children(func() {
-			ui.Column(c).Width(212).FillHeight()
-			ui.Column(c).Grow(1).FillHeight().Padding(16).Children(func() {
-				a.dashboardHero(c)
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.Column().Style(s.Width(212), s.Height(s.Fill))
+			ui.Column().Style(s.Grow(1), s.Height(s.Fill), s.Padding(16)).Children(func() {
+				a.dashboardHero()
 			})
 		})
 	}
@@ -153,10 +159,11 @@ func TestSetupCardSnapshot(t *testing.T) {
 		{Name: "ffmpeg", OK: false},
 		{Name: "ffprobe", OK: false},
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(appui.NativeTheme(true))
-		ui.Column(c).Grow(1).Padding(16).Children(func() {
-			a.setupCard(c)
+		ui.Column().Style(s.Grow(1), s.Padding(16)).Children(func() {
+			a.setupCard()
 		})
 	}, 900, 560)
 	tt.SetLocale("zh-Hans")

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/fazi-gondal/video-downloader-mygo/internal/config"
@@ -16,13 +17,14 @@ import (
 	appui "github.com/fazi-gondal/video-downloader-mygo/internal/ui"
 )
 
-func testerView(a *App) func(c *ui.Context) {
-	return func(c *ui.Context) {
+func testerView(a *App) func() {
+	return func() {
+		c := ui.Current()
 		a.lang = i18n.Detect(c.Locale())
 		a.extractOpen = true
 		c.SetTheme(appui.NativeTheme(true))
-		ui.Column(c).Grow(1).Padding(16).Children(func() {
-			a.extractorCollapsible(c, 720)
+		ui.Column().Style(s.Grow(1), s.Padding(16)).Children(func() {
+			a.extractorCollapsible(720)
 		})
 	}
 }

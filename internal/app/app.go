@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/glass"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/fazi-gondal/video-downloader-mygo/internal/config"
@@ -168,7 +170,7 @@ type App struct {
 	settingsSubtitleLangs string
 	settingsRateLimit     string
 
-	dlListState, plListState, fmtListState, histListState, convListState, audListState, subListState ui.ListState
+	sigs appSignals
 
 	toastMsg    string
 	toastUntil  time.Time
@@ -664,14 +666,22 @@ func (a *App) updateOnMain(fn func()) {
 }
 
 func (a *App) invalidate() {
-	if win := a.window(); win != nil {
-		win.Invalidate()
-	}
+	a.syncSignals()
 }
+
 func (a *App) showToast(msg string) {
 	a.toastMsg = msg
 	a.toastUntil = time.Now().Add(3 * time.Second)
-	a.invalidate()
+	a.syncSignals()
+	deadline := a.toastUntil
+	time.AfterFunc(3*time.Second, func() {
+		a.updateOnMain(func() {
+			if a.toastUntil.Equal(deadline) {
+				a.toastMsg = ""
+				a.syncSignals()
+			}
+		})
+	})
 }
 
 func (a *App) recordPlaylistTask(task models.DownloadTaskSnapshot) bool {
@@ -761,301 +771,352 @@ func (a *App) pumpConversionEvents() {
 	}
 }
 
-func (a *App) View(c *ui.Context) {
+func (a *App) View() {
+	c := ui.Current()
 	a.ensureSettingsDraft()
 	if locale := a.preferredLocale(); locale != a.lang {
 		a.lang = locale
-		mygo.App.SetLocale(locale)
 	}
-	defer a.publishSettingsDraft()
+	a.ensureSignals()
+	ui.Effect(func() {
+		mygo.App.SetLocale(a.sigs.lang.Get())
+	})
 	// Apply the reference app's palette without replacing mygo's native
-	// controls. The initial theme tells us whether the OS is currently dark.
-	dark := c.Theme().Dark
-	switch a.settingsDraft.ThemeMode {
-	case "dark":
-		dark = true
-	case "light":
-		dark = false
+	// controls.
+	ui.Effect(func() {
+		switch a.sigs.themeMode.Get() {
+		case "dark":
+			c.SetTheme(appui.NativeTheme(true))
+		case "light":
+			c.SetTheme(appui.NativeTheme(false))
+		default:
+			c.SetThemes(appui.NativeTheme(false), appui.NativeTheme(true))
+		}
+	})
+
+	shortcutMod := ui.Super
+	if runtime.GOOS != "darwin" {
+		shortcutMod = ui.Ctrl
 	}
-	c.SetTheme(appui.NativeTheme(dark))
-	t := c.Theme()
-	a.tasksMu.Lock()
-	activeDownloads, failedDownloads := 0, 0
-	for _, task := range a.tasks {
-		if task.State == models.StateError {
-			failedDownloads++
-		}
-		if !task.State.IsTerminal() && task.State != models.StatePaused {
-			activeDownloads++
-		}
-	}
-	a.tasksMu.Unlock()
-	if !c.FocusTakesText() {
-		shortcutMod := ui.Super
-		if runtime.GOOS != "darwin" {
-			shortcutMod = ui.Ctrl
-		}
-		switch {
-		case c.Shortcut(shortcutMod, ui.Key1):
-			a.page = PageDashboard
-		case c.Shortcut(shortcutMod, ui.Key2):
-			a.page = PageDownloads
-		case c.Shortcut(shortcutMod, ui.Key3):
-			a.page = PageHistory
-		case c.Shortcut(shortcutMod, ui.Key4):
-			a.page = PageConverter
-		case c.Shortcut(shortcutMod, ui.KeyComma):
-			a.page = PageSettings
-		}
-	}
-	ui.Row(c).Fill().AlignItems(ui.Stretch).Children(func() {
-		// Left nav: sidebar sections (scrollable) + theme toggle fixed at bottom.
-		// The Column wrapper is necessary because ui.Sidebar is a scroll container —
-		// a Spacer inside it would scroll away. Wrapping ensures the toggle stays
-		// anchored below the scroll regardless of content height.
-		ui.Column(c).Width(sidebarWidth).FillHeight().Material(glass.Glass{Clarity: 0.2}).Children(func() {
-			ui.Sidebar(c, &a.page, func() {
-				ui.SidebarSection(c, a.tr("nav.library"), &a.sidebarOpen[0], func() {
-					ui.SidebarItem(c, PageDashboard, appui.IconHome, a.tr("nav.home"))
-					ui.SidebarItem(c, PageDownloads, appui.IconDownload, a.tr("nav.downloads")).Children(func() {
-						if failedDownloads > 0 {
-							ui.Badge(c, "!")
-						} else if activeDownloads > 0 {
-							ui.Badge(c, fmt.Sprintf("%d", activeDownloads))
-						}
-					})
-					ui.SidebarItem(c, PageHistory, appui.IconHistory, a.tr("nav.history"))
-					ui.SidebarItem(c, PageConverter, appui.IconConverter, a.tr("nav.converter"))
-				})
-				ui.SidebarSection(c, a.tr("nav.app"), &a.sidebarOpen[1], func() {
-					ui.SidebarItem(c, PageSettings, appui.IconSettings, a.tr("nav.settings"))
-					ui.SidebarItem(c, PageAbout, appui.IconAbout, a.tr("nav.about"))
-				})
-			}).Grow(1)
+	navShortcut := func(key ui.Key, target string) {
+		ui.Shortcut(shortcutMod, key, func() {
+			if !c.FocusTakesText() {
+				a.page = target
+				a.sigs.page.Set(target)
+			}
 		})
-		ui.Column(c).Grow(1).FillHeight().Background(t.Background).Children(func() {
-			a.topBar(c)
-			ui.Column(c).Grow(1).Padding(16).Children(func() {
-				switch a.page {
-				case PageDashboard:
-					a.dashboardPage(c)
-				case PageConfig:
-					a.configPage(c)
-				case PageDownloads:
-					a.downloadsPage(c)
-				case PageConverter:
-					a.converterPage(c)
-				case PageHistory:
-					a.historyPage(c)
-				case PageSettings:
-					a.refinedSettingsPage(c)
-				case PageAbout:
-					a.refinedAboutPage(c)
-				}
+	}
+	navShortcut(ui.Key1, PageDashboard)
+	navShortcut(ui.Key2, PageDownloads)
+	navShortcut(ui.Key3, PageHistory)
+	navShortcut(ui.Key4, PageConverter)
+	navShortcut(ui.KeyComma, PageSettings)
+
+	ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Stretch)).Children(func() {
+		// Left nav: sidebar sections (scrollable) anchored in fixed-width column.
+		ui.Column().Style(style.Width(sidebarWidth), style.Height(style.Fill)).Material(glass.Glass{Clarity: 0.2}).Children(func() {
+			ui.Dynamic(func() {
+				_ = a.sigs.lang.Get()
+				ui.Sidebar(a.sigs.page, func() {
+					ui.SidebarSection(a.tr("nav.library"), a.sigs.sidebarOpen[0], func() {
+						ui.SidebarItem(PageDashboard, appui.IconHome, a.tr("nav.home"))
+						ui.SidebarItem(PageDownloads, appui.IconDownload, a.tr("nav.downloads")).Children(func() {
+							ui.Dynamic(func() {
+								tasks := a.sigs.tasks.Get()
+								activeDownloads, failedDownloads := 0, 0
+								for _, task := range tasks {
+									if task.State == models.StateError {
+										failedDownloads++
+									}
+									if !task.State.IsTerminal() && task.State != models.StatePaused {
+										activeDownloads++
+									}
+								}
+								if failedDownloads > 0 {
+									ui.Badge("!")
+								} else if activeDownloads > 0 {
+									ui.Badge(fmt.Sprintf("%d", activeDownloads))
+								}
+							})
+						})
+						ui.SidebarItem(PageHistory, appui.IconHistory, a.tr("nav.history"))
+						ui.SidebarItem(PageConverter, appui.IconConverter, a.tr("nav.converter"))
+					})
+					ui.SidebarSection(a.tr("nav.app"), a.sigs.sidebarOpen[1], func() {
+						ui.SidebarItem(PageSettings, appui.IconSettings, a.tr("nav.settings"))
+						ui.SidebarItem(PageAbout, appui.IconAbout, a.tr("nav.about"))
+					})
+				}).Style(style.Grow(1))
 			})
-			a.toastBar(c)
+		})
+		ui.Column().Style(style.Grow(1), style.Height(style.Fill), style.Background(style.Palette.Background)).Children(func() {
+			a.topBar()
+			ui.Column().Style(style.Grow(1), style.Padding(16)).Children(func() {
+				ui.Dynamic(func() {
+					switch a.sigs.page.Get() {
+					case PageDashboard:
+						a.dashboardPage()
+					case PageConfig:
+						a.configPage()
+					case PageDownloads:
+						a.downloadsPage()
+					case PageConverter:
+						a.converterPage()
+					case PageHistory:
+						a.historyPage()
+					case PageSettings:
+						a.refinedSettingsPage()
+					case PageAbout:
+						a.refinedAboutPage()
+					}
+				})
+			})
+			a.toastBar()
 		})
 	})
 }
 
-func (a *App) topBar(c *ui.Context) {
-	t := c.Theme()
-	titles := map[string]string{
-		PageDashboard: a.tr("nav.home"), PageDownloads: a.tr("nav.downloads"), PageConverter: a.tr("nav.converter"),
-		PageHistory: a.tr("nav.history"), PageSettings: a.tr("nav.settings"), PageAbout: a.tr("nav.about"),
-		PageConfig: a.tr("nav.downloadOptions"),
-	}
-	ui.Row(c).Height(topBarHeight).FillWidth().Padding(0, 16).AlignItems(ui.Center).Material(glass.Glass{Clarity: 0.2}).Children(func() {
-		ui.Text(c, titles[a.page]).FontSize(15).Bold()
-		ui.Spacer(c).Grow(1)
-		if a.playlistActive {
-			done := a.playlistDone + a.playlistFailed
-			ui.Text(c, a.tr("downloads.playlistProgress", map[string]any{"done": done, "total": a.playlistQueued})).FontSize(12).TextColor(t.TextMuted)
-			ui.Progress(c, float64(done)/float64(maxInt(a.playlistQueued, 1))).Width(120)
-		}
-		a.tasksMu.Lock()
-		n := 0
-		for _, task := range a.tasks {
-			if !task.State.IsTerminal() && task.State != models.StatePaused {
-				n++
+func (a *App) topBar() {
+	a.ensureSignals()
+	ui.Row().Style(style.Height(topBarHeight), style.Width(style.Fill), style.Padding(0, 16), style.Align(style.Center)).Material(glass.Glass{Clarity: 0.2}).Children(func() {
+		ui.Text(func() string {
+			_ = a.sigs.lang.Get()
+			titles := map[string]string{
+				PageDashboard: a.tr("nav.home"), PageDownloads: a.tr("nav.downloads"), PageConverter: a.tr("nav.converter"),
+				PageHistory: a.tr("nav.history"), PageSettings: a.tr("nav.settings"), PageAbout: a.tr("nav.about"),
+				PageConfig: a.tr("nav.downloadOptions"),
 			}
-		}
-		a.tasksMu.Unlock()
-		if n > 0 {
-			ui.Text(c, a.tr("downloads.activeCount", map[string]any{"n": n})).FontSize(12).TextColor(t.Accent)
-		}
-		a.themeToggleButton(c, t)
+			return titles[a.sigs.page.Get()]
+		}).Style(style.FontSize(15), style.FontWeight(style.Bold))
+		ui.Spacer().Style(style.Grow(1))
+		ui.Show(a.sigs.playlistActive, func() {
+			ui.Text(func() string {
+				_ = a.sigs.lang.Get()
+				done := a.sigs.playlistDone.Get() + a.sigs.playlistFailed.Get()
+				return a.tr("downloads.playlistProgress", map[string]any{"done": done, "total": a.sigs.playlistQueued.Get()})
+			}).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+			ui.ProgressBar(func() float64 {
+				done := a.sigs.playlistDone.Get() + a.sigs.playlistFailed.Get()
+				return float64(done) / float64(maxInt(a.sigs.playlistQueued.Get(), 1))
+			}).Style(style.Width(120))
+		})
+		ui.Show(func() bool {
+			for _, task := range a.sigs.tasks.Get() {
+				if !task.State.IsTerminal() && task.State != models.StatePaused {
+					return true
+				}
+			}
+			return false
+		}, func() {
+			ui.Text(func() string {
+				_ = a.sigs.lang.Get()
+				n := 0
+				for _, task := range a.sigs.tasks.Get() {
+					if !task.State.IsTerminal() && task.State != models.StatePaused {
+						n++
+					}
+				}
+				return a.tr("downloads.activeCount", map[string]any{"n": n})
+			}).Style(style.FontSize(12), style.TextColor(style.Palette.Accent))
+		})
+		a.themeToggleButton()
 	})
 }
 
 // themeToggleButton switches between light and dark from the top bar.
-func (a *App) themeToggleButton(c *ui.Context, t *ui.Theme) {
-	icon := appui.IconMoon
-	next := "dark"
-	if t.Dark {
-		icon = appui.IconSun
-		next = "light"
-	}
-	button := ui.Row(c.Key("topbar-theme")).
-		Size(28, 28).
-		Radius(8).
-		Center().
+func (a *App) themeToggleButton() {
+	c := ui.Current()
+	ui.Row().Key("topbar-theme").
+		Style(style.Width(28), style.Height(28), style.Radius(8), style.Align(style.Center), style.Justify(style.Center)).
+		OnClick(func() {
+			next := "dark"
+			if c.Theme().Dark {
+				next = "light"
+			}
+			a.settingsDraft.ThemeMode = next
+			a.sigs.draftThemeMode.Set(next)
+			a.sigs.themeMode.Set(next)
+		}).
 		Children(func() {
-			ui.Icon(c, icon).FontSize(16).TextColor(t.TextMuted)
+			ui.Dynamic(func() {
+				_ = a.sigs.themeMode.Get()
+				icon := appui.IconMoon
+				if c.Theme().Dark {
+					icon = appui.IconSun
+				}
+				ui.Icon(icon).Style(style.FontSize(16), style.TextColor(style.Palette.TextMuted))
+			})
 		})
-	if button.Clicked() {
-		a.settingsDraft.ThemeMode = next
-		a.invalidate()
-	}
 }
 
-func (a *App) toastBar(c *ui.Context) {
-	if a.toastMsg == "" || time.Now().After(a.toastUntil) {
-		return
-	}
-	t := c.Theme()
-	ui.Row(c).FillWidth().Justify(ui.Center).Padding(0, 0, 16, 0).Children(func() {
-		ui.Row(c).Material(glass.Glass{Clarity: 0.3}).Border(1, t.Border).Padding(8, 14).Radius(8).Children(func() {
-			ui.Text(c, a.toastMsg).FontSize(13)
+func (a *App) toastBar() {
+	ui.Show(func() bool {
+		return a.sigs.toastMsg.Get() != ""
+	}, func() {
+		ui.Row().Style(style.Width(style.Fill), style.Justify(style.Center), style.Padding(0, 0, 16, 0)).Children(func() {
+			ui.Row().Material(glass.Glass{Clarity: 0.3}).Style(style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Padding(8, 14), style.Radius(8)).Children(func() {
+				ui.Text(a.sigs.toastMsg).Style(style.FontSize(13))
+			})
 		})
 	})
 }
 
-func (a *App) dashboardPage(c *ui.Context) {
-	t := c.Theme()
-	// ui.Scroll lets media + formats + options scroll when they overflow the window.
-	ui.Scroll(c).Grow(1).Gap(12).Children(func() {
-		idle := a.currentMedia == nil && a.currentPlaylist == nil && !a.analyzing && a.analyzeError == ""
-		if idle {
-			a.dashboardHero(c)
-			return
+func (a *App) dashboardPage() {
+	a.ensureSignals()
+	ui.ScrollView().Style(style.Grow(1), style.Gap(12)).Children(func() {
+		isIdle := func() bool {
+			return a.sigs.currentMedia.Get() == nil &&
+				a.sigs.currentPlaylist.Get() == nil &&
+				!a.sigs.analyzing.Get() &&
+				a.sigs.analyzeError.Get() == ""
 		}
-
-		a.dashboardSearch(c)
-		a.extractorCollapsible(c, pageContentWidth(c))
-		if a.setupVisible() {
-			a.setupCard(c)
-		}
-		if a.analyzeError != "" {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Background(t.Surface).Border(1, t.Danger).Radius(10).Padding(10, 12).Children(func() {
-				ui.Text(c, a.friendlyError(a.analyzeError)).FontSize(13).TextColor(t.Danger).Grow(1)
-				if a.analyzeUnsupported {
-					if ui.Button(c.Key("dashboard-try-extractor"), a.tr("extractor.try")).Clicked() {
-						a.extractInput = strings.TrimSpace(a.urlInput)
-						a.extractOpen = true
-						a.page = PageDashboard
-						a.invalidate()
-					}
-				}
+		ui.Show(isIdle, func() {
+			a.dashboardHero()
+		}, func() {
+			a.dashboardSearch()
+			a.extractorCollapsible(pageContentWidth())
+			ui.Show(func() bool {
+				_ = a.sigs.setupDismissed.Get()
+				_ = a.sigs.toolInstallRunning.Get()
+				_ = a.sigs.toolChecks.Get()
+				return a.setupVisible()
+			}, func() {
+				a.setupCard()
 			})
-		}
-		if a.currentMedia != nil {
-			a.mediaCard(c)
-			ui.Row(c).FillWidth().Justify(ui.End).Children(func() {
-				if a.isDirectHDMedia() {
-					if ui.PrimaryButton(c, a.tr("Download HD")).Clicked() {
-						a.startDirectHDDownload()
-					}
-				} else if ui.PrimaryButton(c, a.tr("Continue to download options")).Clicked() {
-					a.page = PageConfig
-				}
-			})
-		} else if a.currentPlaylist != nil {
-			a.playlistPanel(c)
-		} else if a.analyzing {
-			ui.Column(c).FillWidth().Padding(42, 0).Center().Gap(10).Children(func() {
-				ui.Spinner(c)
-				ui.Text(c, a.tr("Analyzing media…")).FontSize(13).TextColor(t.TextMuted)
-			})
-		}
-	})
-}
-
-func (a *App) dashboardHero(c *ui.Context) {
-	t := c.Theme()
-	_, windowHeight := c.Size()
-	viewport := windowHeight - topBarHeight - 2*pageInset
-
-	// The hero's top offset is animated, never derived from the live content
-	// height. Otherwise the panel's own expand/collapse and the re-centering
-	// of the column read as two separate animations, especially on close.
-	targetPad := float32(40)
-	if !a.extractOpen {
-		height := a.heroContentHeight
-		if height <= 0 {
-			height = 300
-		}
-		if centered := (viewport - height) / 2; centered > targetPad {
-			targetPad = centered
-		}
-	}
-	ui.Scroll(c).Grow(1).Children(func() {
-		column := ui.Column(c)
-		pad := column.Animate("hero-pad", targetPad, 200*time.Millisecond)
-		column.FillWidth().
-			Padding(pad, heroInset, 0, heroInset).
-			AlignItems(ui.Center).
-			Children(func() {
-				content := ui.Column(c).FillWidth().AlignItems(ui.Center).Children(func() {
-					ui.Column(c).AlignItems(ui.Center).Gap(12).Children(func() {
-						ui.Row(c).Justify(ui.Center).Gap(12).Children(func() {
-							ui.Text(c, a.tr("Extract.")).FontSize(30).Bold().LetterSpacing(0.5)
-							ui.Text(c, a.tr("Convert.")).FontSize(30).Bold().TextColor(t.TextMuted).LetterSpacing(0.5)
-							ui.Text(c, a.tr("Master.")).FontSize(30).Bold().TextColor(t.Accent).LetterSpacing(0.5)
-						})
-						ui.Text(c, a.tr("Download, organize, and convert media from your favorite platforms.")).
-							FontSize(14).TextColor(t.TextMuted).MaxWidth(520)
-					})
-
-					ui.Column(c).FillWidth().AlignItems(ui.Center).Gap(16).Padding(32, 0, 0, 0).Children(func() {
-						a.dashboardSearch(c)
-						a.extractorCollapsible(c, heroContentWidth(c))
-						if a.setupVisible() {
-							ui.Column(c).FillWidth().Padding(8, 0, 0, 0).Children(func() {
-								a.setupCard(c)
-							})
-						}
-					})
-
-					ui.Column(c).AlignItems(ui.Center).Gap(10).Padding(36, 0, 0, 0).Children(func() {
-						ui.Text(c, a.tr("SUPPORTED SERVICES")).FontSize(11).Bold().TextColor(t.TextMuted)
-						ui.Row(c).FillWidth().Justify(ui.Center).Gap(20).Children(func() {
-							for i, service := range []string{"YouTube", "TikTok", "Instagram", "X", "ARY Plus"} {
-								ui.Row(c).Gap(6).Children(func() {
-									icon := appui.IconVideo
-									if i == 1 {
-										icon = appui.IconMusic
-									}
-									ui.Icon(c, icon).FontSize(14).TextColor(t.TextMuted)
-									ui.Text(c, service).FontSize(12).TextColor(t.TextMuted)
-								})
-							}
+			ui.Show(func() bool { return a.sigs.analyzeError.Get() != "" }, func() {
+				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(10), style.Background(style.Palette.Surface), style.BorderWidth(1), style.BorderColor(style.Palette.Danger), style.Radius(10), style.Padding(10, 12)).Children(func() {
+					ui.Text(func() string {
+						_ = a.sigs.lang.Get()
+						return a.friendlyError(a.sigs.analyzeError.Get())
+					}).Style(style.FontSize(13), style.TextColor(style.Palette.Danger), style.Grow(1))
+					ui.Show(a.sigs.analyzeUnsupported, func() {
+						ui.Button(a.trFn("extractor.try")).Key("dashboard-try-extractor").OnClick(func() {
+							a.extractInput = strings.TrimSpace(a.sigs.urlInput.Peek())
+							a.extractOpen = true
+							a.page = PageDashboard
+							a.invalidate()
 						})
 					})
 				})
-				// Measure only while settled: during the close animation the
-				// panel is still in the content and would inflate the height.
-				if !a.extractOpen && a.extractProgress == 0 {
+			})
+			ui.Dynamic(func() {
+				if a.sigs.currentMedia.Get() != nil {
+					a.mediaCard()
+					ui.Row().Style(style.Width(style.Fill), style.Justify(style.End)).Children(func() {
+						if a.isDirectHDMedia() {
+							ui.PrimaryButton(a.trFn("Download HD")).OnClick(func() {
+								a.startDirectHDDownload()
+							})
+						} else {
+							ui.PrimaryButton(a.trFn("Continue to download options")).OnClick(func() {
+								a.page = PageConfig
+								a.sigs.page.Set(PageConfig)
+							})
+						}
+					})
+				} else if a.sigs.currentPlaylist.Get() != nil {
+					a.playlistPanel()
+				} else if a.sigs.analyzing.Get() {
+					ui.Column().Style(style.Width(style.Fill), style.Padding(42, 0), style.Align(style.Center), style.Justify(style.Center), style.Gap(10)).Children(func() {
+						ui.Spinner()
+						ui.Text(a.trFn("Analyzing media…")).Style(style.FontSize(13), style.TextColor(style.Palette.TextMuted))
+					})
+				}
+			})
+		})
+	})
+}
+
+func (a *App) dashboardHero() {
+	a.ensureSignals()
+	c := ui.Current()
+	ui.ScrollView().Style(style.Grow(1)).Children(func() {
+		ui.Column().Style(
+			style.Width(style.Fill),
+			style.Align(style.Center),
+			style.Padding(0, heroInset),
+			style.PaddingTop(func() float32 {
+				windowHeight := c.Size().Get().Height
+				viewport := windowHeight - topBarHeight - 2*pageInset
+				targetPad := float32(40)
+				if !a.sigs.extractOpen.Get() {
+					height := a.heroContentHeight
+					if height <= 0 {
+						height = 300
+					}
+					if centered := (viewport - height) / 2; centered > targetPad {
+						targetPad = centered
+					}
+				}
+				return targetPad
+			}),
+		).Children(func() {
+			var content ui.Element
+			ui.Column().Ref(&content).Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
+				ui.Column().Style(style.Align(style.Center), style.Gap(12)).Children(func() {
+					ui.Row().Style(style.Justify(style.Center), style.Gap(12)).Children(func() {
+						ui.Text(a.trFn("Extract.")).Style(style.FontSize(30), style.FontWeight(style.Bold), style.LetterSpacing(0.5))
+						ui.Text(a.trFn("Convert.")).Style(style.FontSize(30), style.FontWeight(style.Bold), style.TextColor(style.Palette.TextMuted), style.LetterSpacing(0.5))
+						ui.Text(a.trFn("Master.")).Style(style.FontSize(30), style.FontWeight(style.Bold), style.TextColor(style.Palette.Accent), style.LetterSpacing(0.5))
+					})
+					ui.Text(a.trFn("Download, organize, and convert media from your favorite platforms.")).
+						Style(style.FontSize(14), style.TextColor(style.Palette.TextMuted), style.MaxWidth(520))
+				})
+
+				ui.Column().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(16), style.Padding(32, 0, 0, 0)).Children(func() {
+					a.dashboardSearch()
+					a.extractorCollapsible(heroContentWidth())
+					ui.Show(func() bool {
+						_ = a.sigs.setupDismissed.Get()
+						_ = a.sigs.toolInstallRunning.Get()
+						_ = a.sigs.toolChecks.Get()
+						return a.setupVisible()
+					}, func() {
+						ui.Column().Style(style.Width(style.Fill), style.Padding(8, 0, 0, 0)).Children(func() {
+							a.setupCard()
+						})
+					})
+				})
+
+				ui.Column().Style(style.Align(style.Center), style.Gap(10), style.Padding(36, 0, 0, 0)).Children(func() {
+					ui.Text(a.trFn("SUPPORTED SERVICES")).Style(style.FontSize(11), style.FontWeight(style.Bold), style.TextColor(style.Palette.TextMuted))
+					ui.Row().Style(style.Width(style.Fill), style.Justify(style.Center), style.Gap(20)).Children(func() {
+						for i, service := range []string{"YouTube", "TikTok", "Instagram", "X", "ARY Plus"} {
+							ui.Row().Style(style.Gap(6)).Children(func() {
+								icon := appui.IconVideo
+								if i == 1 {
+									icon = appui.IconMusic
+								}
+								ui.Icon(icon).Style(style.FontSize(14), style.TextColor(style.Palette.TextMuted))
+								ui.Text(service).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+							})
+						}
+					})
+				})
+			})
+			ui.Effect(func() {
+				if !a.sigs.extractOpen.Get() && content.Valid() {
 					if bounds := content.Bounds(); bounds.H > 0 {
 						a.heroContentHeight = bounds.H
 					}
 				}
 			})
+		})
 	})
 }
 
-func (a *App) dashboardSearch(c *ui.Context) {
-	t := c.Theme()
-	ui.Row(c).FillWidth().MaxWidth(720).AlignSelf(ui.Center).Material(glass.Glass{Clarity: 0.25}).Border(1, t.Border).Radius(12).Padding(8, 10).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Icon(c, appui.IconLink).FontSize(18).TextColor(t.TextMuted).Width(20)
-		ui.TextInput(c, &a.urlInput).Label(a.tr("Video URL")).Placeholder(a.tr("Paste video or playlist URL…")).Grow(1).OnSubmit(a.startAnalyze)
-		btn := ui.PrimaryButton(c, a.tr("Analyze"))
-		if a.analyzing {
-			btn.Disabled(true)
-		}
-		if btn.Clicked() && !a.analyzing {
+func (a *App) dashboardSearch() {
+	a.ensureSignals()
+	ui.Row().Style(style.Width(style.Fill), style.MaxWidth(720), style.AlignSelf(style.Center), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Radius(12), style.Padding(8, 10), style.Gap(8), style.Align(style.Center)).Material(glass.Glass{Clarity: 0.25}).Children(func() {
+		ui.Icon(appui.IconLink).Style(style.FontSize(18), style.TextColor(style.Palette.TextMuted), style.Width(20))
+		ui.TextInput(a.sigs.urlInput).Placeholder(a.trFn("Paste video or playlist URL…")).OnSubmit(func() {
+			a.urlInput = a.sigs.urlInput.Peek()
 			a.startAnalyze()
-		}
+		}).Label(a.trFn("Video URL")).Style(style.Grow(1))
+		ui.PrimaryButton(a.trFn("Analyze")).Disabled(a.sigs.analyzing).OnClick(func() {
+			a.urlInput = a.sigs.urlInput.Peek()
+			a.startAnalyze()
+		})
 	})
 }
 
@@ -1090,13 +1151,20 @@ func (a *App) resetMediaSelection() {
 	a.formatsOpen = false
 }
 
-func (a *App) thumbnailElement(c *ui.Context, url string, width, height float32, fallback *ui.SVG) ui.Element {
-	if bitmap := a.thumbnail(url); bitmap != nil {
-		return ui.Image(c, bitmap).Size(width, height).Fit(ui.Cover).Radius(10)
-	}
-	a.ensureThumbnail(url)
-	return ui.Box(c).Size(width, height).Background(c.Theme().SurfaceHover).Radius(10).Center().Children(func() {
-		ui.Icon(c, fallback).FontSize(22).TextColor(c.Theme().TextMuted)
+func (a *App) thumbnailElement(url string, width, height float32, fallback *ui.SVG) ui.Element {
+	a.ensureSignals()
+	return ui.Box().Style(style.Width(width), style.Height(height)).Children(func() {
+		ui.Dynamic(func() {
+			_ = a.sigs.thumbVer.Get()
+			if bitmap := a.thumbnail(url); bitmap != nil {
+				ui.Image(bitmap).Fit(ui.Cover).Style(style.Width(width), style.Height(height), style.Radius(10))
+				return
+			}
+			a.ensureThumbnail(url)
+			ui.Box().Style(style.Width(width), style.Height(height), style.Background(style.Palette.SurfaceHover), style.Radius(10), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+				ui.Icon(fallback).Style(style.FontSize(22), style.TextColor(style.Palette.TextMuted))
+			})
+		})
 	})
 }
 
@@ -1184,13 +1252,18 @@ func (a *App) rememberThumbnailLocked(url string) {
 	}
 }
 
-func (a *App) mediaCard(c *ui.Context) {
-	t := c.Theme()
-	m := a.currentMedia
-	ui.Row(c).FillWidth().Material(glass.Glass{Clarity: 0.2}).Border(1, t.Border).Padding(14, 16).Radius(14).Gap(14).AlignItems(ui.Center).Children(func() {
-		a.thumbnailElement(c, m.Thumbnail, 152, 86, appui.IconVideo)
-		ui.Column(c).Grow(1).Gap(4).Children(func() {
-			ui.Text(c, m.Title).FontSize(16).Bold().MaxWidth(720)
+func (a *App) mediaCard() {
+	m := a.sigs.currentMedia.Peek()
+	if m == nil {
+		m = a.currentMedia
+	}
+	if m == nil {
+		return
+	}
+	ui.Row().Style(style.Width(style.Fill), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Padding(14, 16), style.Radius(14), style.Gap(14), style.Align(style.Center)).Material(glass.Glass{Clarity: 0.2}).Children(func() {
+		a.thumbnailElement(m.Thumbnail, 152, 86, appui.IconVideo)
+		ui.Column().Style(style.Grow(1), style.Gap(4)).Children(func() {
+			ui.Text(m.Title).Style(style.FontSize(16), style.FontWeight(style.Bold), style.MaxWidth(720))
 			meta := m.Uploader
 			if m.Duration > 0 {
 				meta += " · " + formatDuration(m.Duration)
@@ -1198,88 +1271,94 @@ func (a *App) mediaCard(c *ui.Context) {
 			if m.Extractor != "" {
 				meta += " · " + m.Extractor
 			}
-			ui.Text(c, meta).FontSize(12).TextColor(t.TextMuted)
+			ui.Text(meta).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
 			if platform := services.DirectDownloadPlatform(mediaURL(m)); platform != "" {
-				ui.Text(c, a.tr("media.directSource", map[string]any{"platform": platform})).FontSize(11).TextColor(t.Accent)
+				ui.Text(a.trFn("media.directSource", map[string]any{"platform": platform})).Style(style.FontSize(11), style.TextColor(style.Palette.Accent))
 			}
 		})
-		ui.Column(c).Gap(5).AlignItems(ui.End).Children(func() {
+		ui.Column().Style(style.Gap(5), style.Align(style.End)).Children(func() {
 			if count := len(highQualityOpusAudioTracks(m.AudioTracks)); count > 1 {
-				ui.Text(c, a.tr("media.audioTracks", map[string]any{"n": count})).FontSize(11).TextColor(t.Accent)
+				ui.Text(a.trFn("media.audioTracks", map[string]any{"n": count})).Style(style.FontSize(11), style.TextColor(style.Palette.Accent))
 			}
 			if subCount := len(subtitleLanguages(m)); subCount > 0 {
 				if subCount == 1 {
-					ui.Text(c, a.tr("1 subtitle language")).FontSize(11).TextColor(t.Accent)
+					ui.Text(a.trFn("1 subtitle language")).Style(style.FontSize(11), style.TextColor(style.Palette.Accent))
 				} else {
-					ui.Text(c, a.tr("media.subtitleMany", map[string]any{"n": subCount})).FontSize(11).TextColor(t.Accent)
+					ui.Text(a.trFn("media.subtitleMany", map[string]any{"n": subCount})).Style(style.FontSize(11), style.TextColor(style.Palette.Accent))
 				}
 			}
 		})
 	})
 }
 
-func (a *App) formatPicker(c *ui.Context) {
-	t := c.Theme()
-	m := a.currentMedia
-	if m == nil {
-		return
-	}
-	if len(m.Formats) == 0 {
-		ui.Collapsible(c, a.tr("Formats (optional)"), &a.formatsOpen, func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				if a.formatsLoading {
-					ui.Spinner(c)
-					ui.Text(c, a.tr("Loading formats…")).FontSize(12).TextColor(t.TextMuted)
-				} else if ui.Button(c, a.tr("Load available formats")).Clicked() {
-					a.fetchFormats()
-				}
+func (a *App) formatPicker() {
+	ui.Dynamic(func() {
+		m := a.sigs.currentMedia.Get()
+		if m == nil {
+			return
+		}
+		if len(m.Formats) == 0 {
+			ui.Collapsible(a.tr("Formats (optional)"), a.sigs.formatsOpen, func() {
+				ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+					ui.Show(a.sigs.formatsLoading, func() {
+						ui.Spinner()
+						ui.Text(a.trFn("Loading formats…")).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+					}, func() {
+						ui.Button(a.trFn("Load available formats")).OnClick(func() {
+							a.fetchFormats()
+						})
+					})
+				})
 			})
-		})
-		return
-	}
+			return
+		}
 
-	// Build dropdown option lists once per media change (labels stay stable while open).
-	if len(a.videoFmtLabels) == 0 {
-		a.rebuildFormatOptions()
-	}
+		// Build dropdown option lists once per media change (labels stay stable while open).
+		if len(a.videoFmtLabels) == 0 {
+			a.rebuildFormatOptions()
+		}
 
-	ui.Collapsible(c, a.tr("Formats (optional)"), &a.formatsOpen, func() {
-		ui.Column(c).FillWidth().Gap(8).Padding(4, 0, 0, 0).Children(func() {
-			ui.Text(c, a.tr("Leave Auto unless you need a specific stream. Video+Audio always merges audio.")).FontSize(11).TextColor(t.TextMuted)
+		ui.Collapsible(a.tr("Formats (optional)"), a.sigs.formatsOpen, func() {
+			ui.Column().Style(style.Width(style.Fill), style.Gap(8), style.Padding(4, 0, 0, 0)).Children(func() {
+				ui.Text(a.trFn("Leave Auto unless you need a specific stream. Video+Audio always merges audio.")).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted))
 
-			ui.Text(c, a.tr("Video stream")).FontSize(12).TextColor(t.TextMuted)
-			if ui.Select(c, &a.selectedVideoLabel, a.videoFmtLabels).Changed() {
-				a.selectedVideoFormat = ""
-				for i, lab := range a.videoFmtLabels {
-					if lab == a.selectedVideoLabel {
-						a.selectedVideoFormat = a.videoFmtIDs[i]
-						if a.videoFmtIDs[i] != "" {
-							// clear height cap when a concrete id is chosen
-							// (selector uses the id + best audio)
-						}
-						break
-					}
-				}
-			}
-
-			ui.Text(c, a.tr("Audio stream")).FontSize(12).TextColor(t.TextMuted)
-			if ui.Select(c, &a.selectedAudioLabel, a.audioFmtLabels).Changed() {
-				a.selectedAudioFormat = ""
-				for i, lab := range a.audioFmtLabels {
-					if lab == a.selectedAudioLabel {
-						a.selectedAudioFormat = a.audioFmtIDs[i]
-						break
-					}
-				}
-			}
-
-			ui.Row(c).Gap(8).Children(func() {
-				if ui.Button(c, a.tr("Reset to Auto")).Clicked() {
+				ui.Text(a.trFn("Video stream")).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+				ui.Select(a.sigs.selectedVideoLabel, a.videoFmtLabels).OnChange(func() {
+					chosen := a.sigs.selectedVideoLabel.Peek()
+					a.selectedVideoLabel = chosen
 					a.selectedVideoFormat = ""
+					for i, lab := range a.videoFmtLabels {
+						if lab == chosen {
+							a.selectedVideoFormat = a.videoFmtIDs[i]
+							break
+						}
+					}
+					a.sigs.selectedVideoFormat.Set(a.selectedVideoFormat)
+				})
+
+				ui.Text(a.trFn("Audio stream")).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+				ui.Select(a.sigs.selectedAudioLabel, a.audioFmtLabels).OnChange(func() {
+					chosen := a.sigs.selectedAudioLabel.Peek()
+					a.selectedAudioLabel = chosen
 					a.selectedAudioFormat = ""
-					a.selectedVideoLabel = "Auto (best for resolution)"
-					a.selectedAudioLabel = "Auto (Opus / best)"
-				}
+					for i, lab := range a.audioFmtLabels {
+						if lab == chosen {
+							a.selectedAudioFormat = a.audioFmtIDs[i]
+							break
+						}
+					}
+					a.sigs.selectedAudioFormat.Set(a.selectedAudioFormat)
+				})
+
+				ui.Row().Style(style.Gap(8)).Children(func() {
+					ui.Button(a.trFn("Reset to Auto")).OnClick(func() {
+						a.selectedVideoFormat = ""
+						a.selectedAudioFormat = ""
+						a.selectedVideoLabel = "Auto (best for resolution)"
+						a.selectedAudioLabel = "Auto (Opus / best)"
+						a.invalidate()
+					})
+				})
 			})
 		})
 	})
@@ -1371,112 +1450,127 @@ func isMeshVideoFormat(format models.FormatInfo) bool {
 	return strings.Contains(strings.ToLower(format.Note), "mesh")
 }
 
-func (a *App) configPanel(c *ui.Context) {
-	t := c.Theme()
-	a.syncContainerSelection()
+func (a *App) configPanel() {
+	a.ensureSignals()
+	ui.Dynamic(func() {
+		_ = a.sigs.mode.Get()
+		_ = a.sigs.container.Get()
+		_ = a.sigs.maxHeight.Get()
+		_ = a.sigs.audioFormat.Get()
+		_ = a.sigs.audioTracksMode.Get()
+		_ = a.sigs.subtitleMode.Get()
+		_ = a.sigs.currentMedia.Get()
+		_ = a.sigs.configSelVer.Get()
+		_ = a.sigs.lang.Get()
+		_ = a.sigs.draftPreferVP9Video.Get()
 
-	// ── Mode selector cards ───────────────────────────────────────────────
-	a.configSectionTitle(c, a.tr("Download mode"))
-	ui.Row(c).FillWidth().Gap(10).Children(func() {
-		a.modeBtn(c, models.ModeVideoAudio, appui.IconVideo, a.tr("Video + Audio"), a.tr("Best quality, merged streams"))
-		a.modeBtn(c, models.ModeVideoOnly, appui.IconVideo, a.tr("Video only"), a.tr("No audio track muxed"))
-		a.modeBtn(c, models.ModeAudioOnly, appui.IconMusic, a.tr("Audio only"), a.tr("Extract audio stream"))
-	})
+		a.syncContainerSelection()
 
-	ui.Box(c).FillWidth().Height(1).Background(t.Border)
+		// ── Mode selector cards ───────────────────────────────────────────
+		a.configSectionTitle(a.tr("Download mode"))
+		ui.Row().Style(style.Width(style.Fill), style.Gap(10)).Children(func() {
+			a.modeBtn(models.ModeVideoAudio, appui.IconVideo, a.tr("Video + Audio"), a.tr("Best quality, merged streams"))
+			a.modeBtn(models.ModeVideoOnly, appui.IconVideo, a.tr("Video only"), a.tr("No audio track muxed"))
+			a.modeBtn(models.ModeAudioOnly, appui.IconMusic, a.tr("Audio only"), a.tr("Extract audio stream"))
+		})
 
-	if a.mode != models.ModeAudioOnly {
-		// ── Bento: container/fps left | resolution right ──────────────────
-		a.configSectionTitle(c, a.tr("Video options"))
-		containerLocked := a.containerSelectionLocked()
-		ct := a.container
-		ui.Row(c).FillWidth().Gap(20).AlignItems(ui.Start).Children(func() {
-			// left column: container
-			ui.Column(c).Gap(8).Grow(5).Children(func() {
-				ui.Text(c, a.tr("Container")).FontSize(12).TextColor(t.TextMuted)
-				a.chipGroup(c, "container", []string{"mp4", "mkv", "webm"}, ct, containerLocked, func(opt string) {
-					a.container = opt
-					a.preferredContainer = opt
+		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(style.Palette.Border))
+
+		if a.mode != models.ModeAudioOnly {
+			// ── Bento: container/fps left | resolution right ──────────────
+			a.configSectionTitle(a.tr("Video options"))
+			containerLocked := a.containerSelectionLocked()
+			ct := a.container
+			ui.Row().Style(style.Width(style.Fill), style.Gap(20), style.Align(style.Start)).Children(func() {
+				// left column: container
+				ui.Column().Style(style.Gap(8), style.Grow(5)).Children(func() {
+					ui.Text(a.tr("Container")).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+					a.chipGroup("container", []string{"mp4", "mkv", "webm"}, ct, containerLocked, func(opt string) {
+						a.container = opt
+						a.preferredContainer = opt
+						a.invalidate()
+					})
 				})
-			})
-			// right column: quality
-			ui.Column(c).Gap(8).Grow(7).Children(func() {
-				ui.Text(c, a.tr("Max quality")).FontSize(12).TextColor(t.TextMuted)
-				qLabels := []string{"Best", "2160p", "1440p", "1080p", "720p", "480p", "360p"}
-				qVals := []int{0, 2160, 1440, 1080, 720, 480, 360}
-				curIdx := 0
-				for i, h := range qVals {
-					if a.maxHeight == h {
-						curIdx = i
-						break
-					}
-				}
-				a.chipGroup(c, "quality", qLabels, qLabels[curIdx], false, func(opt string) {
-					for i, lbl := range qLabels {
-						if lbl == opt {
-							a.maxHeight = qVals[i]
-							a.selectedVideoFormat = ""
-							a.selectedVideoLabel = "Auto (best for resolution)"
+				// right column: quality
+				ui.Column().Style(style.Gap(8), style.Grow(7)).Children(func() {
+					ui.Text(a.tr("Max quality")).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+					qLabels := []string{"Best", "2160p", "1440p", "1080p", "720p", "480p", "360p"}
+					qVals := []int{0, 2160, 1440, 1080, 720, 480, 360}
+					curIdx := 0
+					for i, h := range qVals {
+						if a.maxHeight == h {
+							curIdx = i
 							break
 						}
 					}
+					a.chipGroup("quality", qLabels, qLabels[curIdx], false, func(opt string) {
+						for i, lbl := range qLabels {
+							if lbl == opt {
+								a.maxHeight = qVals[i]
+								a.selectedVideoFormat = ""
+								a.selectedVideoLabel = "Auto (best for resolution)"
+								a.invalidate()
+								break
+							}
+						}
+					})
 				})
 			})
-		})
-		if containerLocked {
-			ui.Text(c, a.tr("config.containerLocked")).FontSize(11).TextColor(t.TextMuted)
-		} else if ct == "mp4" && a.settingsDraft.PreferVP9Video {
-			ui.Text(c, a.tr("config.mp4VP9Note")).FontSize(11).TextColor(t.TextMuted)
+			if containerLocked {
+				ui.Text(a.tr("config.containerLocked")).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted))
+			} else if ct == "mp4" && a.settingsDraft.PreferVP9Video {
+				ui.Text(a.tr("config.mp4VP9Note")).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted))
+			}
+			ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(style.Palette.Border))
 		}
-		ui.Box(c).FillWidth().Height(1).Background(t.Border)
-	}
 
-	if a.mode == models.ModeAudioOnly {
-		// ── Audio format & quality chips ──────────────────────────────────
-		a.configSectionTitle(c, a.tr("Audio"))
-		ui.Text(c, a.tr("Format")).FontSize(12).TextColor(t.TextMuted)
-		a.chipGroup(c, "audioformat", []string{"mp3", "m4a", "opus", "flac", "wav"}, a.audioFormat, false, func(opt string) {
-			a.audioFormat = opt
-		})
-		ui.Box(c).FillWidth().Height(1).Background(t.Border)
-	}
-
-	if a.mode == models.ModeVideoAudio && a.currentMedia != nil {
-		a.audioTracksControls(c)
-	}
-	if a.mode != models.ModeAudioOnly {
-		if a.hasSubtitles() {
-			a.subtitleControls(c)
+		if a.mode == models.ModeAudioOnly {
+			// ── Audio format & quality chips ──────────────────────────────
+			a.configSectionTitle(a.tr("Audio"))
+			ui.Text(a.tr("Format")).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+			a.chipGroup("audioformat", []string{"mp3", "m4a", "opus", "flac", "wav"}, a.audioFormat, false, func(opt string) {
+				a.audioFormat = opt
+				a.invalidate()
+			})
+			ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(style.Palette.Border))
 		}
-	}
-	a.syncContainerSelection()
+
+		if a.mode == models.ModeVideoAudio && a.currentMedia != nil {
+			a.audioTracksControls()
+		}
+		if a.mode != models.ModeAudioOnly {
+			if a.hasSubtitles() {
+				a.subtitleControls()
+			}
+		}
+		a.syncContainerSelection()
+	})
 }
 
 // configSectionTitle renders a section heading label (matches ref headline_md).
-func (a *App) configSectionTitle(c *ui.Context, text string) {
-	ui.Text(c, text).FontSize(14).Bold()
+func (a *App) configSectionTitle(text string) {
+	ui.Text(text).Style(style.FontSize(14), style.FontWeight(style.Bold))
 }
 
 // chipBtn renders an exclusive selectable chip. When disabled, it is greyed out
 // and not clickable (used for the container selector when locked to MKV).
-func (a *App) chipBtn(c *ui.Context, key, label string, selected, disabled bool, onClick func()) {
-	t := c.Theme()
-	bg := t.Surface
-	border := t.Border
-	textColor := t.TextMuted
+func (a *App) chipBtn(key, label string, selected, disabled bool, onClick func()) {
+	bg := style.Palette.Surface
+	border := style.Palette.Border
+	textColor := style.Palette.TextMuted
 	if selected {
-		bg = t.SurfaceHover
-		border = t.Accent
-		textColor = t.Accent
+		bg = style.Palette.SurfaceHover
+		border = style.Palette.Accent
+		textColor = style.Palette.Accent
 	}
 	if disabled && !selected {
-		textColor = t.TextMuted
+		textColor = style.Palette.TextMuted
 	}
-	btn := ui.Row(c.Key("chip-"+key)).Background(bg).Border(1, border).Radius(8).Padding(7, 12).Grow(1).Justify(ui.Center).Children(func() {
-		ui.Text(c, label).FontSize(13).Bold().TextColor(textColor)
+	btn := ui.Row().Key("chip-"+key).Style(style.Background(bg), style.BorderWidth(1), style.BorderColor(border), style.Radius(8), style.Padding(7, 12), style.Grow(1), style.Justify(style.Center)).Children(func() {
+		ui.Text(label).Style(style.FontSize(13), style.FontWeight(style.Bold), style.TextColor(textColor))
 	})
-	if btn.Clicked() && !disabled && !selected {
-		onClick()
+	if !disabled && !selected {
+		btn.OnClick(onClick)
 	}
 }
 
@@ -1484,35 +1578,36 @@ func (a *App) chipBtn(c *ui.Context, key, label string, selected, disabled bool,
 // matching the reference ChipGroup component style.
 // Each option gets an equal-width card; the selected one has an accent border and
 // accent-coloured label; unselected cards are transparent.
-func (a *App) chipGroup(c *ui.Context, groupKey string, options []string, selected string, disabled bool, onSelect func(string)) {
-	t := c.Theme()
-	ui.Row(c.Key("cg-"+groupKey)).FillWidth().Background(t.SurfaceHover).Border(1, t.Border).Radius(10).Padding(4).Gap(4).Children(func() {
+func (a *App) chipGroup(groupKey string, options []string, selected string, disabled bool, onSelect func(string)) {
+	ui.Row().Key("cg-"+groupKey).Style(style.Width(style.Fill), style.Background(style.Palette.SurfaceHover), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Radius(10), style.Padding(4), style.Gap(4)).Children(func() {
 		for i, opt := range options {
 			opt := opt
 			isSelected := opt == selected
 			isDisabled := disabled && !isSelected
-			var bg, border ui.Color
-			var textColor ui.Color
+			var bg, border style.Color
+			var textColor style.Color
 			if isSelected {
-				bg = t.SurfacePressed
-				border = t.Accent
-				textColor = t.Accent
+				bg = style.Palette.SurfacePressed
+				border = style.Palette.Accent
+				textColor = style.Palette.Accent
 			} else if isDisabled {
-				textColor = t.TextMuted
+				textColor = style.Palette.TextMuted
 			} else {
-				textColor = t.Text
+				textColor = style.Palette.Text
 			}
-			card := ui.Column(c.Key(fmt.Sprintf("cg-%s-%d", groupKey, i))).Grow(1).Background(bg).Border(1, border).Radius(8).Padding(8, 10).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-				ui.Text(c, opt).FontSize(13).Bold().TextColor(textColor)
+			card := ui.Column().Key(fmt.Sprintf("cg-%s-%d", groupKey, i)).Style(style.Grow(1), style.Background(bg), style.BorderWidth(1), style.BorderColor(border), style.Radius(8), style.Padding(8, 10), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+				ui.Text(opt).Style(style.FontSize(13), style.FontWeight(style.Bold), style.TextColor(textColor))
 			})
-			if card.Clicked() && !isSelected && !isDisabled {
-				onSelect(opt)
+			if !isSelected && !isDisabled {
+				card.OnClick(func() {
+					onSelect(opt)
+				})
 			}
 		}
 	})
 }
 
-func (a *App) audioTracksControls(c *ui.Context) {
+func (a *App) audioTracksControls() {
 	if a.currentMedia == nil {
 		return
 	}
@@ -1520,27 +1615,32 @@ func (a *App) audioTracksControls(c *ui.Context) {
 	if len(tracks) <= 1 {
 		return
 	}
-	t := c.Theme()
-	ui.Box(c).FillWidth().Height(1).Background(t.Border)
-	ui.Column(c).FillWidth().Gap(10).Children(func() {
-		a.configSectionTitle(c, a.tr("Audio tracks"))
-		ui.Text(c, a.tr("Select which audio languages to include in the output file.")).FontSize(12).TextColor(t.TextMuted)
-		ui.Row(c).FillWidth().Gap(6).Children(func() {
-			a.selectionModeBtn(c, "audio-tracks", &a.audioTracksMode, audioTracksNone, "Default")
-			a.selectionModeBtn(c, "audio-tracks", &a.audioTracksMode, audioTracksAll, "All")
-			a.selectionModeBtn(c, "audio-tracks", &a.audioTracksMode, audioTracksCustom, "Custom")
+
+	ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(style.Palette.Border))
+	ui.Column().Style(style.Width(style.Fill), style.Gap(10)).Children(func() {
+		a.configSectionTitle(a.tr("Audio tracks"))
+		ui.Text(a.tr("Select which audio languages to include in the output file.")).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+		ui.Row().Style(style.Width(style.Fill), style.Gap(6)).Children(func() {
+			a.selectionModeBtn("audio-tracks", &a.audioTracksMode, audioTracksNone, "Default")
+			a.selectionModeBtn("audio-tracks", &a.audioTracksMode, audioTracksAll, "All")
+			a.selectionModeBtn("audio-tracks", &a.audioTracksMode, audioTracksCustom, "Custom")
 		})
 		if a.audioTracksMode == audioTracksCustom {
-			ui.Column(c).FillWidth().Gap(4).Background(t.Surface).Border(1, t.Border).Radius(8).Padding(10).Children(func() {
-				ui.Scroll(c).FillWidth().MinWidth(0).Height(168).Padding(4, 6).Children(func() {
-					ui.Grid(c).FillWidth().MinWidth(0).Columns(3).GapX(14).GapY(8).Children(func() {
+			ui.Column().Style(style.Width(style.Fill), style.Gap(4), style.Background(style.Palette.Surface), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Radius(8), style.Padding(10)).Children(func() {
+				ui.ScrollView().Style(style.Width(style.Fill), style.MinWidth(0), style.Height(168), style.Padding(4, 6)).Children(func() {
+					ui.Box().Style(style.Width(style.Fill), style.MinWidth(0), style.Columns(style.Repeat(3, style.Fr(1))), style.GapX(14), style.GapY(8)).Children(func() {
 						for _, tr := range tracks {
 							id := tr.ID
 							on := checkboxState(a.selectedAudio, id)
 							label := a.audioTrackLanguage(tr)
-							ui.Row(c.Key("aud-tile-"+id)).FillWidth().MinWidth(0).Padding(6, 10).
-								AlignItems(ui.Center).Background(t.Background).Border(1, t.Border).Radius(6).Children(func() {
-								ui.Checkbox(c.Key("aud-"+id), on, label)
+							ui.Row().Key("aud-tile-"+id).Style(style.Width(style.Fill), style.MinWidth(0), style.Padding(6, 10), style.Align(style.Center), style.Background(style.Palette.
+								Background), style.BorderWidth(1), style.BorderColor(style.Palette.
+								Border), style.Radius(6)).Children(func() {
+								sig := ui.NewSignal(*on)
+								ui.Checkbox(sig, label).Key("aud-" + id).OnChange(func() {
+									*on = sig.Peek()
+									a.invalidate()
+								})
 							})
 						}
 					})
@@ -1647,37 +1747,42 @@ func (a *App) hasSubtitles() bool {
 	return len(subtitleLanguages(a.currentMedia)) > 0
 }
 
-func (a *App) subtitleControls(c *ui.Context) {
+func (a *App) subtitleControls() {
 	if !a.hasSubtitles() {
 		return
 	}
-	t := c.Theme()
+
 	langs := subtitleLanguages(a.currentMedia)
 	if len(langs) == 0 {
 		return
 	}
-	ui.Box(c).FillWidth().Height(1).Background(t.Border)
-	ui.Column(c).FillWidth().Gap(10).Children(func() {
-		a.configSectionTitle(c, a.tr("Subtitles"))
-		ui.Text(c, a.tr("Embed subtitle tracks into the output file (requires MKV for multiple).")).FontSize(12).TextColor(t.TextMuted)
-		ui.Row(c).FillWidth().Gap(6).Children(func() {
-			a.selectionModeBtn(c, "subtitles", &a.subtitleMode, subtitleModeNone, "None")
-			a.selectionModeBtn(c, "subtitles", &a.subtitleMode, subtitleModeAll, "All")
-			a.selectionModeBtn(c, "subtitles", &a.subtitleMode, subtitleModeCustom, "Custom")
+	ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(style.Palette.Border))
+	ui.Column().Style(style.Width(style.Fill), style.Gap(10)).Children(func() {
+		a.configSectionTitle(a.tr("Subtitles"))
+		ui.Text(a.tr("Embed subtitle tracks into the output file (requires MKV for multiple).")).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+		ui.Row().Style(style.Width(style.Fill), style.Gap(6)).Children(func() {
+			a.selectionModeBtn("subtitles", &a.subtitleMode, subtitleModeNone, "None")
+			a.selectionModeBtn("subtitles", &a.subtitleMode, subtitleModeAll, "All")
+			a.selectionModeBtn("subtitles", &a.subtitleMode, subtitleModeCustom, "Custom")
 		})
 		if a.subtitleMode == subtitleModeCustom {
-			ui.Column(c).FillWidth().Gap(4).Background(t.Surface).Border(1, t.Border).Radius(8).Padding(10).Children(func() {
-				ui.Scroll(c).FillWidth().MinWidth(0).Height(168).Padding(4, 6).Children(func() {
-					ui.Grid(c).FillWidth().MinWidth(0).Columns(3).GapX(14).GapY(8).Children(func() {
+			ui.Column().Style(style.Width(style.Fill), style.Gap(4), style.Background(style.Palette.Surface), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Radius(8), style.Padding(10)).Children(func() {
+				ui.ScrollView().Style(style.Width(style.Fill), style.MinWidth(0), style.Height(168), style.Padding(4, 6)).Children(func() {
+					ui.Box().Style(style.Width(style.Fill), style.MinWidth(0), style.Columns(style.Repeat(3, style.Fr(1))), style.GapX(14), style.GapY(8)).Children(func() {
 						for _, lang := range langs {
 							on := checkboxState(a.selectedSubtitle, lang)
 							label := languageDisplayName(lang)
 							if label == "" {
 								label = lang
 							}
-							ui.Row(c.Key("sub-tile-"+lang)).FillWidth().MinWidth(0).Padding(6, 10).
-								AlignItems(ui.Center).Background(t.Background).Border(1, t.Border).Radius(6).Children(func() {
-								ui.Checkbox(c.Key("sub-"+lang), on, label)
+							ui.Row().Key("sub-tile-"+lang).Style(style.Width(style.Fill), style.MinWidth(0), style.Padding(6, 10), style.Align(style.Center), style.Background(style.Palette.
+								Background), style.BorderWidth(1), style.BorderColor(style.Palette.
+								Border), style.Radius(6)).Children(func() {
+								sig := ui.NewSignal(*on)
+								ui.Checkbox(sig, label).Key("sub-" + lang).OnChange(func() {
+									*on = sig.Peek()
+									a.invalidate()
+								})
 							})
 						}
 					})
@@ -1687,182 +1792,257 @@ func (a *App) subtitleControls(c *ui.Context) {
 	})
 }
 
-func (a *App) selectionModeBtn(c *ui.Context, key string, selected *string, value, label string) {
-	a.chipBtn(c, key+"-"+value, label, *selected == value, false, func() {
+func (a *App) selectionModeBtn(key string, selected *string, value, label string) {
+	a.chipBtn(key+"-"+value, label, *selected == value, false, func() {
 		*selected = value
+		a.invalidate()
 	})
 }
 
-func (a *App) modeBtn(c *ui.Context, mode models.DownloadMode, icon *ui.SVG, label, desc string) {
-	t := c.Theme()
+func (a *App) modeBtn(mode models.DownloadMode, icon *ui.SVG, label, desc string) {
 	selected := a.mode == mode
-	bg := t.Surface
-	border := t.Border
-	iconColor := t.TextMuted
-	labelColor := t.Text
+	bg := style.Palette.Surface
+	border := style.Palette.Border
+	iconColor := style.Palette.TextMuted
+	labelColor := style.Palette.Text
 	if selected {
-		bg = t.SurfaceHover
-		border = t.Accent
-		iconColor = t.Accent
+		bg = style.Palette.SurfaceHover
+		border = style.Palette.Accent
+		iconColor = style.Palette.Accent
 	}
-	btn := ui.Column(c.Key("mode-"+string(mode))).Background(bg).Border(1, border).Radius(10).Padding(16, 12).Gap(6).Grow(1).AlignItems(ui.Center).Children(func() {
-		ui.Icon(c, icon).FontSize(26).TextColor(iconColor)
-		ui.Text(c, label).FontSize(14).Bold().TextColor(labelColor)
-		ui.Text(c, desc).FontSize(11).TextColor(t.TextMuted)
+	btn := ui.Column().Key("mode-"+string(mode)).Style(style.Background(bg), style.BorderWidth(1), style.BorderColor(border), style.Radius(10), style.Padding(16, 12), style.Gap(6), style.Grow(1), style.Align(style.Center)).Children(func() {
+		ui.Icon(icon).Style(style.FontSize(26), style.TextColor(iconColor))
+		ui.Text(label).Style(style.FontSize(14), style.FontWeight(style.Bold), style.TextColor(labelColor))
+		ui.Text(desc).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted))
 	})
-	if btn.Clicked() && !selected {
-		a.mode = mode
+	if !selected {
+		btn.OnClick(func() {
+			a.mode = mode
+			a.invalidate()
+		})
 	}
 }
 
 // toggleBtn renders a PrimaryButton when selected, otherwise a normal Button.
-func (a *App) toggleBtn(c *ui.Context, key, label string, selected bool, onClick func()) {
+func (a *App) toggleBtn(key, label string, selected bool, onClick func()) {
 	if selected {
-		ui.PrimaryButton(c.Key(key+"-on"), label)
+		ui.PrimaryButton(label).Key(key + "-on")
 		return
 	}
-	if ui.Button(c.Key(key), label).Clicked() {
+	ui.Button(label).Key(key).OnClick(func() {
 		onClick()
-	}
-}
-
-func (a *App) playlistPanel(c *ui.Context) {
-	t := c.Theme()
-	p := a.currentPlaylist
-	ui.Column(c).Grow(1).Gap(10).Children(func() {
-		ui.Text(c, p.Title).FontSize(15).Bold()
-		ui.Text(c, a.tr("playlist.summary", map[string]any{"n": len(p.Entries), "uploader": p.Uploader})).FontSize(12).TextColor(t.TextMuted)
-		ui.Row(c).Gap(8).Children(func() {
-			if ui.Button(c, a.tr("Select all")).Clicked() {
-				for i := range p.Entries {
-					a.selectedEntries[i] = true
-				}
-			}
-			if ui.Button(c, a.tr("Select none")).Clicked() {
-				a.selectedEntries = map[int]bool{}
-			}
-			n := 0
-			for _, v := range a.selectedEntries {
-				if v {
-					n++
-				}
-			}
-			ui.Text(c, a.tr("common.selected", map[string]any{"n": n})).FontSize(12).TextColor(t.TextMuted)
-			ui.Spacer(c).Grow(1)
-			if a.playlistActive {
-				ui.Progress(c, float64(a.playlistDone+a.playlistFailed)/float64(maxInt(a.playlistQueued, 1))).Width(160)
-			}
-		})
-		ui.List(c, &a.plListState, len(p.Entries), func(i int) {
-			ent := p.Entries[i]
-			ui.Row(c).FillWidth().Padding(4, 6).Gap(8).AlignItems(ui.Center).Children(func() {
-				a.playlistEntryCheckbox(c, i)
-				ui.Column(c).Grow(1).Children(func() {
-					ui.Text(c, ent.Title).FontSize(13)
-					if ent.Duration > 0 {
-						ui.Text(c, formatDuration(ent.Duration)).FontSize(11).TextColor(t.TextMuted)
-					}
-				})
-			})
-		}).Grow(1)
-		if ui.PrimaryButton(c, a.tr("Download selected")).Clicked() {
-			a.page = PageConfig
-		}
 	})
 }
 
-func (a *App) playlistEntryCheckbox(c *ui.Context, index int) {
-	on := a.selectedEntries[index]
-	checkbox := ui.Checkbox(c.Key(fmt.Sprintf("pe-%d-check", index)), &on, "").Label(fmt.Sprintf("playlist-entry-%d", index))
-	if checkbox.Changed() {
-		a.selectedEntries[index] = on
+func (a *App) playlistPanel() {
+	a.ensureSignals()
+	p := a.sigs.currentPlaylist.Peek()
+	if p == nil {
+		p = a.currentPlaylist
 	}
-}
-
-func (a *App) configPage(c *ui.Context) {
-	t := c.Theme()
-	// outer column: header + scrollable body + fixed bottom bar
-	ui.Column(c).Grow(1).FillWidth().Gap(0).Children(func() {
-		// ── fixed header ──────────────────────────────────────────────
-		ui.Row(c).FillWidth().Padding(0, 0, 10, 0).AlignItems(ui.Center).Gap(10).Children(func() {
-			if ui.Button(c, a.tr("←")).Clicked() {
-				a.page = PageDashboard
-			}
-			ui.Column(c).Gap(2).Grow(1).Children(func() {
-				if a.currentMedia != nil {
-					ui.Text(c, a.currentMedia.Title).FontSize(15).Bold().Ellipsis("…")
-				} else if a.currentPlaylist != nil {
-					n := 0
-					for _, v := range a.selectedEntries {
-						if v {
-							n++
-						}
-					}
-					ui.Text(c, a.tr("config.playlistSelected", map[string]any{"n": n, "title": a.currentPlaylist.Title})).FontSize(15).Bold().Ellipsis("…")
+	if p == nil {
+		return
+	}
+	ui.Column().Style(style.Grow(1), style.Gap(10)).Children(func() {
+		ui.Text(p.Title).Style(style.FontSize(15), style.FontWeight(style.Bold))
+		ui.Text(a.trFn("playlist.summary", map[string]any{"n": len(p.Entries), "uploader": p.Uploader})).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+		ui.Row().Style(style.Gap(8)).Children(func() {
+			ui.Button(a.trFn("Select all")).OnClick(func() {
+				if a.selectedEntries == nil {
+					a.selectedEntries = map[int]bool{}
 				}
-			})
-			if a.currentMedia != nil && a.currentMedia.Thumbnail != "" {
-				a.thumbnailElement(c, a.currentMedia.Thumbnail, 85, 48, appui.IconVideo)
-			}
-		})
-
-		// ── scrollable body ───────────────────────────────────────────
-		ui.Scroll(c).Grow(1).Gap(0).Children(func() {
-			ui.Column(c).FillWidth().Gap(20).Children(func() {
-				a.configPanel(c)
-				a.formatPicker(c)
-			})
-		})
-
-		// ── fixed bottom action bar ───────────────────────────────────
-		ui.Row(c).FillWidth().Background(t.Surface).Border(1, t.Border).Radius(10).Padding(12, 16).Gap(10).AlignItems(ui.Center).Children(func() {
-			// summary chips
-			if a.mode == models.ModeAudioOnly {
-				a.configSummaryChip(c, strings.ToUpper(a.audioFormat))
-			} else {
-				a.configSummaryChip(c, strings.ToUpper(a.container))
-				if a.maxHeight > 0 {
-					a.configSummaryChip(c, fmt.Sprintf("%dp", a.maxHeight))
-				} else {
-					a.configSummaryChip(c, a.tr("Best"))
+				for i := range p.Entries {
+					a.selectedEntries[i] = true
 				}
-			}
-			ui.Spacer(c).Grow(1)
-			// estimated size pill
-			if est := a.estimatedSizeText(); est != "" {
-				ui.Row(c).Background(t.SurfaceHover).Border(1, t.Border).Radius(6).Padding(5, 10).Gap(5).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, est).FontSize(12).TextColor(t.Accent)
-				})
-			}
-			// action button
-			label := a.tr("Start download")
-			if a.currentPlaylist != nil {
+				a.invalidate()
+			})
+			ui.Button(a.trFn("Select none")).OnClick(func() {
+				a.selectedEntries = map[int]bool{}
+				a.invalidate()
+			})
+			ui.Text(func() string {
+				_ = a.sigs.playlistSelVer.Get()
+				_ = a.sigs.lang.Get()
 				n := 0
 				for _, v := range a.selectedEntries {
 					if v {
 						n++
 					}
 				}
-				if n > 1 {
-					label = a.tr("config.downloadCount", map[string]any{"n": n})
-				}
+				return a.tr("common.selected", map[string]any{"n": n})
+			}).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+			ui.Spacer().Style(style.Grow(1))
+			ui.Show(a.sigs.playlistActive, func() {
+				ui.ProgressBar(func() float64 {
+					return float64(a.sigs.playlistDone.Get()+a.sigs.playlistFailed.Get()) / float64(maxInt(a.sigs.playlistQueued.Get(), 1))
+				}).Style(style.Width(160))
+			})
+		})
+		type indexedEntry struct {
+			idx int
+			ent models.PlaylistEntry
+		}
+		ui.List(func() []indexedEntry {
+			pl := a.sigs.currentPlaylist.Get()
+			if pl == nil {
+				return nil
 			}
-			if ui.PrimaryButton(c, label).Clicked() {
+			out := make([]indexedEntry, len(pl.Entries))
+			for i, ent := range pl.Entries {
+				out[i] = indexedEntry{idx: i, ent: ent}
+			}
+			return out
+		}, func(item indexedEntry) string {
+			return fmt.Sprintf("%d:%s", item.idx, item.ent.URL)
+		}, func(item indexedEntry, r ui.ListRow) {
+			ui.Row().Style(style.Width(style.Fill), style.Padding(4, 6), style.Gap(8), style.Align(style.Center)).Children(func() {
+				a.playlistEntryCheckbox(item.idx)
+				ui.Column().Style(style.Grow(1)).Children(func() {
+					ui.Text(item.ent.Title).Style(style.FontSize(13))
+					if item.ent.Duration > 0 {
+						ui.Text(formatDuration(item.ent.Duration)).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted))
+					}
+				})
+			})
+		}).Style(style.Grow(1))
+		ui.PrimaryButton(a.trFn("Download selected")).OnClick(func() {
+			a.page = PageConfig
+			a.sigs.page.Set(PageConfig)
+		})
+	})
+}
+
+func (a *App) playlistEntryCheckbox(index int) {
+	a.ensureSignals()
+	sig := ui.NewSignal(a.selectedEntries[index])
+	ui.Watch(func() bool {
+		_ = a.sigs.playlistSelVer.Get()
+		return a.selectedEntries[index]
+	}, func(v, _ bool) {
+		sig.Set(v)
+	})
+	ui.Checkbox(sig, "").Key(fmt.Sprintf("pe-%d-check", index)).Label(fmt.Sprintf("playlist-entry-%d", index)).OnChange(func() {
+		if a.selectedEntries == nil {
+			a.selectedEntries = map[int]bool{}
+		}
+		a.selectedEntries[index] = sig.Peek()
+		a.sigs.playlistSelVer.Set(a.sigs.playlistSelVer.Peek() + 1)
+	})
+}
+
+func (a *App) configPage() {
+	a.ensureSignals()
+	// outer column: header + scrollable body + fixed bottom bar
+	ui.Column().Style(style.Grow(1), style.Width(style.Fill), style.Gap(0)).Children(func() {
+		// ── fixed header ──────────────────────────────────────────────
+		ui.Row().Style(style.Width(style.Fill), style.Padding(0, 0, 10, 0), style.Align(style.Center), style.Gap(10)).Children(func() {
+			ui.Button(a.trFn("←")).OnClick(func() {
+				a.page = PageDashboard
+				a.sigs.page.Set(PageDashboard)
+			})
+			ui.Column().Style(style.Gap(2), style.Grow(1)).Children(func() {
+				ui.Dynamic(func() {
+					if m := a.sigs.currentMedia.Get(); m != nil {
+						ui.Text(m.Title).Style(style.FontSize(15), style.FontWeight(style.Bold), style.Ellipsis("…"))
+					} else if pl := a.sigs.currentPlaylist.Get(); pl != nil {
+						_ = a.sigs.playlistSelVer.Get()
+						_ = a.sigs.lang.Get()
+						n := 0
+						for _, v := range a.selectedEntries {
+							if v {
+								n++
+							}
+						}
+						ui.Text(a.tr("config.playlistSelected", map[string]any{"n": n, "title": pl.Title})).Style(style.FontSize(15), style.FontWeight(style.Bold), style.Ellipsis("…"))
+					}
+				})
+			})
+			ui.Dynamic(func() {
+				if m := a.sigs.currentMedia.Get(); m != nil && m.Thumbnail != "" {
+					a.thumbnailElement(m.Thumbnail, 85, 48, appui.IconVideo)
+				}
+			})
+		})
+
+		// ── scrollable body ───────────────────────────────────────────
+		ui.ScrollView().Style(style.Grow(1), style.Gap(0)).Children(func() {
+			ui.Column().Style(style.Width(style.Fill), style.Gap(20)).Children(func() {
+				a.configPanel()
+				a.formatPicker()
+			})
+		})
+
+		// ── fixed bottom action bar ───────────────────────────────────
+		ui.Row().Style(style.Width(style.Fill), style.Background(style.Palette.Surface), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Radius(10), style.Padding(12, 16), style.Gap(10), style.Align(style.Center)).Children(func() {
+			ui.Dynamic(func() {
+				_ = a.sigs.mode.Get()
+				_ = a.sigs.container.Get()
+				_ = a.sigs.maxHeight.Get()
+				_ = a.sigs.audioFormat.Get()
+				_ = a.sigs.lang.Get()
+				if a.mode == models.ModeAudioOnly {
+					a.configSummaryChip(strings.ToUpper(a.audioFormat))
+				} else {
+					a.configSummaryChip(strings.ToUpper(a.container))
+					if a.maxHeight > 0 {
+						a.configSummaryChip(fmt.Sprintf("%dp", a.maxHeight))
+					} else {
+						a.configSummaryChip(a.tr("Best"))
+					}
+				}
+			})
+			ui.Spacer().Style(style.Grow(1))
+			ui.Dynamic(func() {
+				_ = a.sigs.mode.Get()
+				_ = a.sigs.container.Get()
+				_ = a.sigs.maxHeight.Get()
+				_ = a.sigs.audioFormat.Get()
+				_ = a.sigs.audioTracksMode.Get()
+				_ = a.sigs.subtitleMode.Get()
+				_ = a.sigs.selectedVideoFormat.Get()
+				_ = a.sigs.selectedAudioFormat.Get()
+				_ = a.sigs.configSelVer.Get()
+				_ = a.sigs.playlistSelVer.Get()
+				_ = a.sigs.currentMedia.Get()
+				_ = a.sigs.currentPlaylist.Get()
+				if est := a.estimatedSizeText(); est != "" {
+					ui.Row().Style(style.Background(style.Palette.SurfaceHover), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Radius(6), style.Padding(5, 10), style.Gap(5), style.Align(style.Center)).Children(func() {
+						ui.Text(est).Style(style.FontSize(12), style.TextColor(style.Palette.Accent))
+					})
+				}
+			})
+			ui.PrimaryButton(func() string {
+				_ = a.sigs.playlistSelVer.Get()
+				_ = a.sigs.currentPlaylist.Get()
+				_ = a.sigs.lang.Get()
+				label := a.tr("Start download")
+				if a.currentPlaylist != nil {
+					n := 0
+					for _, v := range a.selectedEntries {
+						if v {
+							n++
+						}
+					}
+					if n > 1 {
+						label = a.tr("config.downloadCount", map[string]any{"n": n})
+					}
+				}
+				return label
+			}).OnClick(func() {
 				if a.currentMedia != nil {
 					a.startDownload()
 				} else if a.currentPlaylist != nil {
 					a.startPlaylistDownloads()
 				}
-			}
+			})
 		})
 	})
 }
 
 // configSummaryChip renders a small label pill in the bottom bar.
-func (a *App) configSummaryChip(c *ui.Context, text string) {
-	t := c.Theme()
-	ui.Row(c).Background(t.SurfaceHover).Border(1, t.Border).Radius(6).Padding(4, 10).Children(func() {
-		ui.Text(c, text).FontSize(12).Bold()
+func (a *App) configSummaryChip(text string) {
+	ui.Row().Style(style.Background(style.Palette.SurfaceHover), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Radius(6), style.Padding(4, 10)).Children(func() {
+		ui.Text(text).Style(style.FontSize(12), style.FontWeight(style.Bold))
 	})
 }
 
@@ -2585,163 +2765,176 @@ func sortSelectedSubtitleLangs(langs []string) []string {
 	return result
 }
 
-func (a *App) downloadsPage(c *ui.Context) {
-	t := c.Theme()
-	a.tasksMu.Lock()
-	tasks := append([]models.DownloadTaskSnapshot(nil), a.tasks...)
-	a.tasksMu.Unlock()
-	sort.Slice(tasks, func(i, j int) bool { return tasks[i].CreatedAt.After(tasks[j].CreatedAt) })
-	if len(tasks) == 0 {
-		emptyStateAction(c, appui.IconDownload, a.tr("downloads.empty.title"), a.tr("downloads.empty.detail"), a.tr("downloads.empty.action"), func() {
+func (a *App) downloadsPage() {
+	a.ensureSignals()
+	sortedTasks := func() []models.DownloadTaskSnapshot {
+		raw := a.sigs.tasks.Get()
+		tasks := append([]models.DownloadTaskSnapshot(nil), raw...)
+		sort.Slice(tasks, func(i, j int) bool { return tasks[i].CreatedAt.After(tasks[j].CreatedAt) })
+		return tasks
+	}
+
+	ui.Show(func() bool { return len(a.sigs.tasks.Get()) == 0 }, func() {
+		emptyStateAction(appui.IconDownload, a.tr("downloads.empty.title"), a.tr("downloads.empty.detail"), a.tr("downloads.empty.action"), func() {
 			a.page = PageDashboard
+			a.sigs.page.Set(PageDashboard)
 		})
-		return
-	}
-	active, queued, paused, finished := 0, 0, 0, 0
-	for _, task := range tasks {
-		switch task.State {
-		case models.StatePending:
-			queued++
-		case models.StatePaused:
-			paused++
-		case models.StateCompleted, models.StateError, models.StateCancelled:
-			finished++
-		default:
-			active++
-		}
-	}
-	ui.Column(c).Grow(1).Gap(12).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-			ui.Text(c, a.tr("downloads.stats", map[string]any{"active": active, "queued": queued, "paused": paused, "finished": finished})).
-				FontSize(12).TextColor(t.TextMuted)
-			ui.Spacer(c).Grow(1)
-			if finished > 0 && ui.Button(c, a.tr("Clear finished")).Clicked() {
-				a.manager.ClearFinished()
-				a.invalidate()
-			}
-		})
-		ui.List(c, &a.dlListState, len(tasks), func(i int) {
-			task := tasks[i]
-			ui.Row(c).FillWidth().Material(glass.Glass{Clarity: 0.2}).Border(1, t.Border).Padding(10, 12).Radius(12).Gap(12).AlignItems(ui.Center).Children(func() {
-				a.thumbnailElement(c, task.Request.ThumbnailURL, 112, 63, downloadFallbackIcon(task.Request.Mode))
-				ui.Column(c).Grow(1).Gap(5).Children(func() {
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-						ui.Text(c, task.Request.Title).FontSize(13).Bold().Grow(1).MaxWidth(680)
-						statusPill(c, task.State)
-					})
-					if task.State == models.StatePreparing || task.State == models.StateDownloading || task.State == models.StateProcessing || task.State == models.StatePaused {
-						pct := float64(-1)
-						if fraction, ok := taskProgressFraction(task.State, task.Progress); ok {
-							pct = fraction
-						}
-						ui.Progress(c, pct)
-						ui.Row(c).FillWidth().Children(func() {
-							ui.Text(c, a.downloadMetrics(task.Progress)).FontSize(11).TextColor(t.TextMuted)
-							ui.Spacer(c).Grow(1)
-						})
-					}
-					if task.State == models.StateError && task.Error != "" {
-						friendly := a.friendlyError(task.Error)
-						ui.Text(c, friendly).FontSize(11).TextColor(t.Danger).MaxWidth(720)
-						if friendly != task.Error {
-							ui.Text(c, task.Error).FontSize(10).TextColor(t.TextMuted).MaxWidth(720)
+	}, func() {
+		ui.Column().Style(style.Grow(1), style.Gap(12)).Children(func() {
+			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
+				ui.Text(func() string {
+					_ = a.sigs.lang.Get()
+					active, queued, paused, finished := 0, 0, 0, 0
+					for _, task := range a.sigs.tasks.Get() {
+						switch task.State {
+						case models.StatePending:
+							queued++
+						case models.StatePaused:
+							paused++
+						case models.StateCompleted, models.StateError, models.StateCancelled:
+							finished++
+						default:
+							active++
 						}
 					}
-					if task.ErrorDetail != "" {
-						ui.Text(c, task.ErrorDetail).FontSize(11).TextColor(t.Warning).MaxWidth(720)
+					return a.tr("downloads.stats", map[string]any{"active": active, "queued": queued, "paused": paused, "finished": finished})
+				}).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+				ui.Spacer().Style(style.Grow(1))
+				ui.Show(func() bool {
+					for _, task := range a.sigs.tasks.Get() {
+						if task.State == models.StateCompleted || task.State == models.StateError || task.State == models.StateCancelled {
+							return true
+						}
 					}
-					ui.Row(c).Gap(6).Children(func() {
-						if task.State == models.StatePreparing || task.State == models.StateDownloading || task.State == models.StateProcessing {
-							if ui.Button(c.Key("pause-"+task.ID), "Pause").Clicked() {
-								a.manager.Pause(task.ID)
-							}
-						}
-						if task.State == models.StatePaused {
-							if ui.Button(c.Key("resume-"+task.ID), "Resume").Clicked() {
-								if a.requireTools(true, false) {
-									a.manager.Resume(task.ID)
-								}
-							}
-						}
-						if !task.State.IsTerminal() {
-							if ui.Button(c.Key("cancel-"+task.ID), "Cancel").Clicked() {
-								a.manager.Cancel(task.ID)
-							}
-						}
-						if task.State == models.StateError || task.State == models.StateCancelled {
-							if ui.Button(c.Key("retry-"+task.ID), "Retry").Clicked() {
-								if a.requireTools(true, false) {
-									a.manager.Retry(task.ID)
-								}
-							}
-						}
-						if task.State == models.StateCompleted && task.OutputPath != "" {
-							ui.Text(c, filepath.Base(task.OutputPath)).FontSize(11).TextColor(t.TextMuted).Grow(1)
-							path := task.OutputPath
-							if ui.Button(c.Key("show-"+task.ID), "Show in folder").Clicked() {
-								go mygo.Shell.ShowItemInFolder(path)
-							}
-						}
+					return false
+				}, func() {
+					ui.Button(a.trFn("Clear finished")).OnClick(func() {
+						a.manager.ClearFinished()
+						a.tasksMu.Lock()
+						a.tasks = a.manager.Snapshots()
+						a.tasksMu.Unlock()
+						a.invalidate()
 					})
 				})
 			})
-		}).Grow(1).Gap(8)
+			ui.List(sortedTasks, func(task models.DownloadTaskSnapshot) string { return task.ID }, func(task models.DownloadTaskSnapshot, r ui.ListRow) {
+				ui.Row().Style(style.Width(style.Fill), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Padding(10, 12), style.Radius(12), style.Gap(12), style.Align(style.Center)).Material(glass.Glass{Clarity: 0.2}).Children(func() {
+					a.thumbnailElement(task.Request.ThumbnailURL, 112, 63, downloadFallbackIcon(task.Request.Mode))
+					ui.Column().Style(style.Grow(1), style.Gap(5)).Children(func() {
+						ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
+							ui.Text(task.Request.Title).Style(style.FontSize(13), style.FontWeight(style.Bold), style.Grow(1), style.MaxWidth(680))
+							statusPill(task.State)
+						})
+						if task.State == models.StatePreparing || task.State == models.StateDownloading || task.State == models.StateProcessing || task.State == models.StatePaused {
+							pct := float64(-1)
+							if fraction, ok := taskProgressFraction(task.State, task.Progress); ok {
+								pct = fraction
+							}
+							ui.ProgressBar(pct)
+							ui.Row().Style(style.Width(style.Fill)).Children(func() {
+								ui.Text(a.downloadMetrics(task.Progress)).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted))
+								ui.Spacer().Style(style.Grow(1))
+							})
+						}
+						if task.State == models.StateError && task.Error != "" {
+							friendly := a.friendlyError(task.Error)
+							ui.Text(friendly).Style(style.FontSize(11), style.TextColor(style.Palette.Danger), style.MaxWidth(720))
+							if friendly != task.Error {
+								ui.Text(task.Error).Style(style.FontSize(10), style.TextColor(style.Palette.TextMuted), style.MaxWidth(720))
+							}
+						}
+						if task.ErrorDetail != "" {
+							ui.Text(task.ErrorDetail).Style(style.FontSize(11), style.TextColor(style.Palette.Warning), style.MaxWidth(720))
+						}
+						ui.Row().Style(style.Gap(6)).Children(func() {
+							if task.State == models.StatePreparing || task.State == models.StateDownloading || task.State == models.StateProcessing {
+								ui.Button("Pause").Key("pause-" + task.ID).OnClick(func() {
+									a.manager.Pause(task.ID)
+								})
+							}
+							if task.State == models.StatePaused {
+								ui.Button("Resume").Key("resume-" + task.ID).OnClick(func() {
+									if a.requireTools(true, false) {
+										a.manager.Resume(task.ID)
+									}
+								})
+							}
+							if !task.State.IsTerminal() {
+								ui.Button("Cancel").Key("cancel-" + task.ID).OnClick(func() {
+									a.manager.Cancel(task.ID)
+								})
+							}
+							if task.State == models.StateError || task.State == models.StateCancelled {
+								ui.Button("Retry").Key("retry-" + task.ID).OnClick(func() {
+									if a.requireTools(true, false) {
+										a.manager.Retry(task.ID)
+									}
+								})
+							}
+							if task.State == models.StateCompleted && task.OutputPath != "" {
+								ui.Text(filepath.Base(task.OutputPath)).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted), style.Grow(1))
+								path := task.OutputPath
+								ui.Button("Show in folder").Key("show-" + task.ID).OnClick(func() {
+									go mygo.Shell.ShowItemInFolder(path)
+								})
+							}
+						})
+					})
+				})
+			}).Style(style.Grow(1), style.Gap(8))
+		})
 	})
 }
 
-func stateColor(c *ui.Context, s models.DownloadState) ui.Color {
-	t := c.Theme()
+func stateColor(s models.DownloadState) style.Color {
 	switch s {
 	case models.StateCompleted:
-		return t.Success
+		return style.Palette.Success
 	case models.StateError:
-		return t.Danger
+		return style.Palette.Danger
 	case models.StateDownloading:
-		return t.Accent
+		return style.Palette.Accent
 	case models.StateProcessing:
 		return appui.ColorTeal
 	case models.StatePreparing:
-		return t.Warning
+		return style.Palette.Warning
 	case models.StatePaused:
-		return t.Warning
+		return style.Palette.Warning
 	default:
-		return t.TextMuted
+		return style.Palette.TextMuted
 	}
 }
 
-func statusPill(c *ui.Context, state models.DownloadState) {
+func statusPill(state models.DownloadState) {
 	label := strings.Title(string(state))
-	color := stateColor(c, state)
-	ui.Row(c).Background(ui.Color{R: color.R, G: color.G, B: color.B, A: 0x22}).Border(1, ui.Color{R: color.R, G: color.G, B: color.B, A: 0x55}).Radius(999).Padding(3, 8).Children(func() {
-		ui.Text(c, label).FontSize(10).Bold().TextColor(color)
+	color := stateColor(state)
+	ui.Row().Style(style.Background(color.Alpha(0.13)), style.BorderWidth(1), style.BorderColor(color.Alpha(0.33)), style.Radius(999), style.Padding(3, 8)).Children(func() {
+		ui.Text(label).Style(style.FontSize(10), style.FontWeight(style.Bold), style.TextColor(color))
 	})
 }
 
 // emptyStateAction is emptyState with the one action that gets the user out
 // of the empty screen.
-func emptyStateAction(c *ui.Context, icon *ui.SVG, title, detail, action string, onClick func()) {
-	t := c.Theme()
-	ui.Column(c).Grow(1).Center().Gap(10).Children(func() {
-		ui.Box(c).Size(56, 56).Material(glass.Glass{Clarity: 0.3}).Border(1, t.Border).Radius(18).Center().Children(func() {
-			ui.Icon(c, icon).FontSize(24).TextColor(t.Accent)
+func emptyStateAction(icon *ui.SVG, title, detail, action string, onClick func()) {
+	ui.Column().Style(style.Grow(1), style.Align(style.Center), style.Justify(style.Center), style.Gap(10)).Children(func() {
+		ui.Box().Material(glass.Glass{Clarity: 0.3}).Style(style.Width(56), style.Height(56), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Radius(18), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+			ui.Icon(icon).Style(style.FontSize(24), style.TextColor(style.Palette.Accent))
 		})
-		ui.Text(c, title).FontSize(16).Bold()
-		ui.Text(c, detail).FontSize(12).TextColor(t.TextMuted).MaxWidth(360)
-		if ui.PrimaryButton(c, action).Clicked() {
+		ui.Text(title).Style(style.FontSize(16), style.FontWeight(style.Bold))
+		ui.Text(detail).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.MaxWidth(360))
+		ui.PrimaryButton(action).OnClick(func() {
 			onClick()
-			c.Invalidate()
-		}
+		})
 	})
 }
 
-func emptyState(c *ui.Context, icon *ui.SVG, title, detail string) {
-	t := c.Theme()
-	ui.Column(c).Grow(1).Center().Gap(8).Children(func() {
-		ui.Box(c).Size(56, 56).Material(glass.Glass{Clarity: 0.3}).Border(1, t.Border).Radius(18).Center().Children(func() {
-			ui.Icon(c, icon).FontSize(24).TextColor(t.Accent)
+func emptyState(icon *ui.SVG, title, detail string) {
+	ui.Column().Style(style.Grow(1), style.Align(style.Center), style.Justify(style.Center), style.Gap(8)).Children(func() {
+		ui.Box().Material(glass.Glass{Clarity: 0.3}).Style(style.Width(56), style.Height(56), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Radius(18), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+			ui.Icon(icon).Style(style.FontSize(24), style.TextColor(style.Palette.Accent))
 		})
-		ui.Text(c, title).FontSize(16).Bold()
-		ui.Text(c, detail).FontSize(12).TextColor(t.TextMuted).MaxWidth(360)
+		ui.Text(title).Style(style.FontSize(16), style.FontWeight(style.Bold))
+		ui.Text(detail).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.MaxWidth(360))
 	})
 }
 
@@ -2878,163 +3071,202 @@ func (a *App) downloadMetrics(p models.ProgressInfo) string {
 	return strings.Join(parts, " · ")
 }
 
-func (a *App) converterPage(c *ui.Context) {
-	t := c.Theme()
-	ui.Column(c).Grow(1).Gap(12).Children(func() {
-		ui.Text(c, a.tr("Remux or re-encode your local media with FFmpeg.")).FontSize(12).TextColor(t.TextMuted)
-		if !a.ffmpeg.Available() {
-			ui.Row(c).Background(t.Surface).Border(1, t.Danger).Radius(12).Padding(12).Children(func() {
-				ui.Text(c, a.tr("converter.ffmpegMissing")).FontSize(13).TextColor(t.Danger)
-			})
-			return
-		}
-		ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Stretch).Children(func() {
-			ui.Column(c).Grow(7).Material(glass.Glass{Clarity: 0.2}).Border(1, t.Border).Padding(14).Radius(14).Gap(10).Children(func() {
-				// Drop zone + path + Browse
-				drop := ui.Column(c).FillWidth().Padding(16).Radius(8).
-					Border(1, t.Border).AlignItems(ui.Center).Gap(6)
-				if drop.FileDragOver() {
-					drop.Border(2, t.Accent)
-				}
-				if files := drop.DroppedFiles(); len(files) > 0 {
-					a.convSource = files[0]
-				}
-				drop.Children(func() {
-					ui.Text(c, a.tr("Drop a media file here")).FontSize(13).TextColor(t.TextMuted)
-					ui.Text(c, a.tr("or use Browse")).FontSize(11).TextColor(t.TextMuted)
+func (a *App) converterPage() {
+	a.ensureSignals()
+	ui.Column().Style(style.Grow(1), style.Gap(12)).Children(func() {
+		ui.Text(a.trFn("Remux or re-encode your local media with FFmpeg.")).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+		ui.Dynamic(func() {
+			_ = a.sigs.toolChecks.Get()
+			if !a.ffmpeg.Available() {
+				ui.Row().Style(style.Background(style.Palette.Surface), style.BorderWidth(1), style.BorderColor(style.Palette.Danger), style.Radius(12), style.Padding(12)).Children(func() {
+					ui.Text(a.trFn("converter.ffmpegMissing")).Style(style.FontSize(13), style.TextColor(style.Palette.Danger))
 				})
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, a.tr("Source")).FontSize(12).TextColor(t.TextMuted).Width(90)
-					ui.TextInput(c, &a.convSource).Placeholder(a.tr("/path/to/file.mp4")).Grow(1)
-					if ui.Button(c, a.tr("Browse…")).Clicked() {
-						go a.pickConvertFile()
-					}
-				})
-				ui.Row(c).Gap(8).Children(func() {
-					ui.Text(c, a.tr("Kind")).FontSize(12).TextColor(t.TextMuted).Width(90)
-					a.toggleBtn(c, "ck-a", "Audio", a.convKind == models.KindAudio, func() {
-						a.convKind = models.KindAudio
-						a.convFormat = "mp3"
-						a.convAudioBitrateKbps = 320
+				return
+			}
+			dragOver := ui.NewSignal(false)
+			ui.Row().Style(style.Width(style.Fill), style.Gap(12), style.Align(style.Stretch)).Children(func() {
+				ui.Column().Style(style.Grow(7), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Padding(14), style.Radius(14), style.Gap(10)).Material(glass.Glass{Clarity: 0.2}).Children(func() {
+					ui.Column().Style(
+						style.Width(style.Fill),
+						style.Padding(16),
+						style.Radius(8),
+						style.BorderWidth(func() float32 {
+							if dragOver.Get() {
+								return 2
+							}
+							return 1
+						}),
+						style.BorderColor(func() style.Color {
+							if dragOver.Get() {
+								return style.Palette.Accent
+							}
+							return style.Palette.Border
+						}),
+						style.Align(style.Center),
+						style.Gap(6),
+					).OnFileDragOver(func(over bool) {
+						dragOver.Set(over)
+					}).OnFileDrop(func(files []string) {
+						dragOver.Set(false)
+						if len(files) > 0 {
+							a.convSource = files[0]
+							a.sigs.convSource.Set(files[0])
+						}
+					}).Children(func() {
+						ui.Text(a.trFn("Drop a media file here")).Style(style.FontSize(13), style.TextColor(style.Palette.TextMuted))
+						ui.Text(a.trFn("or use Browse")).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted))
 					})
-					a.toggleBtn(c, "ck-v", "Video", a.convKind == models.KindVideo, func() {
-						a.convKind = models.KindVideo
-						a.convFormat = "mp4"
-					})
-				})
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, a.tr("Target")).FontSize(12).TextColor(t.TextMuted).Width(90)
-					formats := []string{"mp3", "m4a", "aac", "opus", "flac", "wav"}
-					if a.convKind == models.KindVideo {
-						formats = []string{"mp4", "mkv", "webm", "avi", "mov", "ts"}
-					}
-					for _, f := range formats {
-						f := f
-						a.toggleBtn(c, "cf-"+f, f, a.convFormat == f, func() {
-							a.convFormat = f
+					ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+						ui.Text(a.trFn("Source")).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.Width(90))
+						ui.TextInput(a.sigs.convSource).Placeholder(a.trFn("/path/to/file.mp4")).Style(style.Grow(1))
+						ui.Button(a.trFn("Browse…")).OnClick(func() {
+							go a.pickConvertFile()
 						})
-					}
-				})
-				if a.convKind == models.KindAudio {
-					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, a.tr("Audio bitrate")).FontSize(12).TextColor(t.TextMuted).Width(90)
-						for _, bitrate := range []int{128, 192, 256, 320} {
-							bitrate := bitrate
-							a.toggleBtn(c, fmt.Sprintf("conv-bitrate-%d", bitrate), fmt.Sprintf("%d kbps", bitrate), a.convAudioBitrateKbps == bitrate, func() {
-								a.convAudioBitrateKbps = bitrate
+					})
+					ui.Dynamic(func() {
+						kind := a.sigs.convKind.Get()
+						format := a.sigs.convFormat.Get()
+						bitrateKbps := a.sigs.convAudioBitrateKbps.Get()
+						_ = a.sigs.lang.Get()
+						ui.Row().Style(style.Gap(8)).Children(func() {
+							ui.Text(a.tr("Kind")).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.Width(90))
+							a.toggleBtn("ck-a", "Audio", kind == models.KindAudio, func() {
+								a.convKind = models.KindAudio
+								a.convFormat = "mp3"
+								a.convAudioBitrateKbps = 320
+								a.invalidate()
+							})
+							a.toggleBtn("ck-v", "Video", kind == models.KindVideo, func() {
+								a.convKind = models.KindVideo
+								a.convFormat = "mp4"
+								a.invalidate()
+							})
+						})
+						ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+							ui.Text(a.tr("Target")).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.Width(90))
+							formats := []string{"mp3", "m4a", "aac", "opus", "flac", "wav"}
+							if kind == models.KindVideo {
+								formats = []string{"mp4", "mkv", "webm", "avi", "mov", "ts"}
+							}
+							for _, f := range formats {
+								f := f
+								a.toggleBtn("cf-"+f, f, format == f, func() {
+									a.convFormat = f
+									a.invalidate()
+								})
+							}
+						})
+						if kind == models.KindAudio {
+							ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+								ui.Text(a.tr("Audio bitrate")).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.Width(90))
+								for _, bitrate := range []int{128, 192, 256, 320} {
+									bitrate := bitrate
+									a.toggleBtn(fmt.Sprintf("conv-bitrate-%d", bitrate), fmt.Sprintf("%d kbps", bitrate), bitrateKbps == bitrate, func() {
+										a.convAudioBitrateKbps = bitrate
+										a.invalidate()
+									})
+								}
+							})
+							if format == "flac" || format == "wav" {
+								ui.Text(a.tr("Lossless output ignores bitrate selection.")).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted))
+							}
+						}
+					})
+					ui.Dynamic(func() {
+						src := strings.TrimSpace(a.sigs.convSource.Get())
+						kind := a.sigs.convKind.Get()
+						format := a.sigs.convFormat.Get()
+						_ = a.sigs.remuxVer.Get()
+						_ = a.sigs.lang.Get()
+						if src != "" && kind == models.KindVideo {
+							remux, checking, known := a.remuxDecision(src, format)
+							label, color := "Checking compatibility…", style.Palette.TextMuted
+							if known && remux {
+								label, color = "Lossless remux", style.Palette.Success
+							} else if known && !remux {
+								label, color = a.tr("Re-encode"), style.Palette.Warning
+							} else if !checking {
+								label, color = a.tr("Re-encode"), style.Palette.Warning
+							}
+							ui.Row().Style(style.Gap(6)).Children(func() {
+								ui.Text(label).Style(style.FontSize(12), style.FontWeight(style.Bold), style.TextColor(color))
+								ui.Text(a.tr("for this source/target")).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
 							})
 						}
 					})
-					if a.convFormat == "flac" || a.convFormat == "wav" {
-						ui.Text(c, a.tr("Lossless output ignores bitrate selection.")).FontSize(11).TextColor(t.TextMuted)
-					}
-				}
-				if strings.TrimSpace(a.convSource) != "" {
-					if a.convKind == models.KindVideo {
-						remux, checking, known := a.remuxDecision(a.convSource, a.convFormat)
-						label, color := "Checking compatibility…", t.TextMuted
-						if known && remux {
-							label, color = "Lossless remux", t.Success
-						} else if known && !remux {
-							label, color = a.tr("Re-encode"), t.Warning
-						} else if !checking {
-							label, color = a.tr("Re-encode"), t.Warning
-						}
-						ui.Row(c).Gap(6).Children(func() {
-							ui.Text(c, label).FontSize(12).Bold().TextColor(color)
-							ui.Text(c, a.tr("for this source/target")).FontSize(12).TextColor(t.TextMuted)
-						})
-					}
-				}
-				if ui.PrimaryButton(c, a.tr("Convert")).Clicked() {
-					src := strings.TrimSpace(a.convSource)
-					if src == "" {
-						a.showToast(a.tr("Enter a source path"))
-						return
-					}
-					if !a.requireTools(false, true) {
-						return
-					}
-					mode := models.ConversionReencode
-					if a.convKind == models.KindVideo {
-						remux, checking, known := a.remuxDecision(src, a.convFormat)
-						if checking || !known {
-							a.showToast(a.tr("Still checking source compatibility"))
+					ui.PrimaryButton(a.trFn("Convert")).OnClick(func() {
+						src := strings.TrimSpace(a.sigs.convSource.Peek())
+						a.convSource = src
+						if src == "" {
+							a.showToast(a.tr("Enter a source path"))
 							return
 						}
-						if remux {
-							mode = models.ConversionRemux
+						if !a.requireTools(false, true) {
+							return
 						}
-					}
-					settings := a.settingsDraftSnapshot()
-					req := models.ConversionRequest{Source: src, TargetFormat: a.convFormat, Kind: a.convKind, Mode: mode, AudioBitrateKbps: a.convAudioBitrateKbps, KeepOriginal: settings.KeepOriginals}
-					go func() {
-						_, err := a.conv.EnqueueContext(context.Background(), req)
-						a.updateOnMain(func() {
-							if err != nil {
-								a.showToast(a.tr("Could not queue conversion: ") + err.Error())
+						mode := models.ConversionReencode
+						if a.convKind == models.KindVideo {
+							remux, checking, known := a.remuxDecision(src, a.convFormat)
+							if checking || !known {
+								a.showToast(a.tr("Still checking source compatibility"))
 								return
 							}
-							a.showToast(a.tr("Queued conversion: ") + filepath.Base(req.Source))
-						})
-					}()
-				}
-			})
-			ui.Column(c).Grow(5).Material(glass.Glass{Clarity: 0.2}).Border(1, t.Border).Padding(14).Radius(14).Gap(8).Children(func() {
-				ui.Text(c, a.tr("Conversion queue")).FontSize(14).Bold()
-				a.convJobsMu.Lock()
-				jobs := append([]models.ConversionJobSnapshot(nil), a.convJobs...)
-				a.convJobsMu.Unlock()
-				sort.Slice(jobs, func(i, j int) bool { return jobs[i].CreatedAt.After(jobs[j].CreatedAt) })
-				if len(jobs) == 0 {
-					emptyState(c, appui.IconConverter, a.tr("No conversion jobs"), a.tr("Converted files will appear here."))
-				} else {
-					ui.List(c, &a.convListState, len(jobs), func(i int) {
-						j := jobs[i]
-						ui.Column(c).FillWidth().Background(t.Background).Border(1, t.Border).Padding(9).Radius(10).Gap(4).Children(func() {
-							ui.Row(c).FillWidth().Children(func() {
-								ui.Text(c, filepath.Base(j.Request.Source)).FontSize(12).Bold().Grow(1)
-								statusPill(c, conversionDownloadState(j.State))
-							})
-							if j.State == models.ConvRunning {
-								ui.Progress(c, j.Percent/100)
+							if remux {
+								mode = models.ConversionRemux
 							}
-							if j.State == models.ConvError {
-								ui.Text(c, j.Error).FontSize(11).TextColor(t.Danger)
-							}
-							if j.State == models.ConvCompleted {
-								ui.Text(c, filepath.Base(j.OutputPath)).FontSize(11).TextColor(t.TextMuted)
-								path := j.OutputPath
-								if ui.Button(c.Key("conv-show-"+j.ID), "Show in folder").Clicked() {
-									go mygo.Shell.ShowItemInFolder(path)
+						}
+						settings := a.settingsDraftSnapshot()
+						req := models.ConversionRequest{Source: src, TargetFormat: a.convFormat, Kind: a.convKind, Mode: mode, AudioBitrateKbps: a.convAudioBitrateKbps, KeepOriginal: settings.KeepOriginals}
+						go func() {
+							_, err := a.conv.EnqueueContext(context.Background(), req)
+							a.updateOnMain(func() {
+								if err != nil {
+									a.showToast(a.tr("Could not queue conversion: ") + err.Error())
+									return
 								}
-							}
-							if !j.State.IsTerminal() && ui.Button(c.Key("cc-"+j.ID), "Cancel").Clicked() {
-								a.conv.Cancel(j.ID)
-							}
-						})
-					}).Grow(1).Gap(6)
-				}
+								a.showToast(a.tr("Queued conversion: ") + filepath.Base(req.Source))
+							})
+						}()
+					})
+				})
+				ui.Column().Style(style.Grow(5), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Padding(14), style.Radius(14), style.Gap(8)).Material(glass.Glass{Clarity: 0.2}).Children(func() {
+					ui.Text(a.trFn("Conversion queue")).Style(style.FontSize(14), style.FontWeight(style.Bold))
+					sortedJobs := func() []models.ConversionJobSnapshot {
+						jobs := append([]models.ConversionJobSnapshot(nil), a.sigs.convJobs.Get()...)
+						sort.Slice(jobs, func(i, j int) bool { return jobs[i].CreatedAt.After(jobs[j].CreatedAt) })
+						return jobs
+					}
+					ui.Show(func() bool { return len(a.sigs.convJobs.Get()) == 0 }, func() {
+						emptyState(appui.IconConverter, a.tr("No conversion jobs"), a.tr("Converted files will appear here."))
+					}, func() {
+						ui.List(sortedJobs, func(j models.ConversionJobSnapshot) string { return j.ID }, func(j models.ConversionJobSnapshot, r ui.ListRow) {
+							ui.Column().Style(style.Width(style.Fill), style.Background(style.Palette.Background), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Padding(9), style.Radius(10), style.Gap(4)).Children(func() {
+								ui.Row().Style(style.Width(style.Fill)).Children(func() {
+									ui.Text(filepath.Base(j.Request.Source)).Style(style.FontSize(12), style.FontWeight(style.Bold), style.Grow(1))
+									statusPill(conversionDownloadState(j.State))
+								})
+								if j.State == models.ConvRunning {
+									ui.ProgressBar(j.Percent / 100)
+								}
+								if j.State == models.ConvError {
+									ui.Text(j.Error).Style(style.FontSize(11), style.TextColor(style.Palette.Danger))
+								}
+								if j.State == models.ConvCompleted {
+									ui.Text(filepath.Base(j.OutputPath)).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted))
+									path := j.OutputPath
+									ui.Button("Show in folder").Key("conv-show-" + j.ID).OnClick(func() {
+										go mygo.Shell.ShowItemInFolder(path)
+									})
+								}
+								if !j.State.IsTerminal() {
+									ui.Button("Cancel").Key("cc-" + j.ID).OnClick(func() {
+										a.conv.Cancel(j.ID)
+									})
+								}
+							})
+						}).Style(style.Grow(1), style.Gap(6))
+					})
+				})
 			})
 		})
 	})
@@ -3074,158 +3306,193 @@ func (a *App) remuxDecision(source, target string) (result, checking, known bool
 	return false, true, false
 }
 
-func (a *App) historyPage(c *ui.Context) {
-	t := c.Theme()
+func (a *App) historyPage() {
+	a.ensureSignals()
 	if a.history == nil {
-		ui.Text(c, a.tr("History unavailable")).TextColor(t.Danger)
+		ui.Text(a.trFn("History unavailable")).Style(style.TextColor(style.Palette.Danger))
 		return
 	}
-	if !a.historyLoaded {
+	loadHistory := func() string {
 		entries, err := a.history.List(200)
 		if err != nil {
-			ui.Text(c, err.Error()).TextColor(t.Danger)
-			return
+			return err.Error()
 		}
 		a.historyEntries = entries
 		a.historyLoaded = true
+		a.sigs.historyEntries.Set(slices.Clone(entries))
+		a.sigs.historyLoaded.Set(true)
+		return ""
 	}
-	filtered := make([]services.HistoryEntry, 0, len(a.historyEntries))
-	query := strings.ToLower(strings.TrimSpace(a.historyQuery))
-	for _, entry := range a.historyEntries {
-		if a.historyFilter == "video" && strings.EqualFold(entry.Mode, string(models.ModeAudioOnly)) {
-			continue
-		}
-		if a.historyFilter == "audio" && !strings.EqualFold(entry.Mode, string(models.ModeAudioOnly)) {
-			continue
-		}
-		if a.historyFilter == "error" && !strings.EqualFold(entry.State, string(models.StateError)) {
-			continue
-		}
-		if query != "" && !strings.Contains(strings.ToLower(entry.Title+" "+entry.URL), query) {
-			continue
-		}
-		filtered = append(filtered, entry)
+	initialErr := ""
+	if !a.historyLoaded {
+		initialErr = loadHistory()
 	}
-	ui.Column(c).Grow(1).Gap(12).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-			ui.Text(c, a.tr("history.count", map[string]any{"n": len(a.historyEntries)})).FontSize(12).TextColor(t.TextMuted)
-			ui.Spacer(c).Grow(1)
-			if ui.Button(c, a.tr("Refresh")).Clicked() {
-				a.historyLoaded = false
-			}
-			if ui.Button(c, a.tr("Clear all")).Clicked() {
-				if err := a.history.Clear(); err != nil {
-					a.showToast(a.tr("Could not clear history: ") + err.Error())
-				} else {
-					a.historyLoaded = false
+	historyErr := ui.NewSignal(initialErr)
+
+	ui.Show(func() bool { return historyErr.Get() != "" }, func() {
+		ui.Text(historyErr).Style(style.TextColor(style.Palette.Danger))
+	}, func() {
+		filteredEntries := func() []services.HistoryEntry {
+			entries := a.sigs.historyEntries.Get()
+			filter := a.sigs.historyFilter.Get()
+			query := strings.ToLower(strings.TrimSpace(a.sigs.historyQuery.Get()))
+			filtered := make([]services.HistoryEntry, 0, len(entries))
+			for _, entry := range entries {
+				if filter == "video" && strings.EqualFold(entry.Mode, string(models.ModeAudioOnly)) {
+					continue
 				}
-			}
-		})
-		ui.Row(c).FillWidth().Gap(8).Children(func() {
-			ui.TextInput(c, &a.historyQuery).Placeholder(a.tr("Search title or URL…")).Grow(1)
-			for _, filter := range []string{"all", "video", "audio", "error"} {
-				filter := filter
-				label := filter
-				if filter != "all" {
-					label = strings.Title(filter)
+				if filter == "audio" && !strings.EqualFold(entry.Mode, string(models.ModeAudioOnly)) {
+					continue
 				}
-				a.toggleBtn(c, "history-"+filter, label, a.historyFilter == filter || (a.historyFilter == "" && filter == "all"), func() {
-					a.historyFilter = filter
-				})
+				if filter == "error" && !strings.EqualFold(entry.State, string(models.StateError)) {
+					continue
+				}
+				if query != "" && !strings.Contains(strings.ToLower(entry.Title+" "+entry.URL), query) {
+					continue
+				}
+				filtered = append(filtered, entry)
 			}
-		})
-		if len(a.historyEntries) == 0 {
-			emptyStateAction(c, appui.IconHistory, a.tr("history.empty.title"), a.tr("history.empty.detail"), a.tr("history.empty.action"), func() {
-				a.page = PageDashboard
-			})
-			return
+			return filtered
 		}
-		if len(filtered) == 0 {
-			emptyState(c, appui.IconHistory, a.tr("No matches"), a.tr("Try another search or filter."))
-			return
-		}
-		ui.List(c, &a.histListState, len(filtered), func(i int) {
-			e := filtered[i]
-			ui.Row(c).FillWidth().Material(glass.Glass{Clarity: 0.2}).Border(1, t.Border).Padding(10, 12).Radius(12).Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.Box(c).Size(40, 40).Background(t.SurfaceHover).Radius(10).Center().Children(func() {
-					if e.Mode == string(models.ModeAudioOnly) {
-						ui.Icon(c, appui.IconMusic).FontSize(19).TextColor(t.Accent)
+
+		ui.Column().Style(style.Grow(1), style.Gap(12)).Children(func() {
+			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
+				ui.Text(func() string {
+					_ = a.sigs.lang.Get()
+					return a.tr("history.count", map[string]any{"n": len(a.sigs.historyEntries.Get())})
+				}).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+				ui.Spacer().Style(style.Grow(1))
+				ui.Button(a.trFn("Refresh")).OnClick(func() {
+					if msg := loadHistory(); msg != "" {
+						historyErr.Set(msg)
 					} else {
-						ui.Icon(c, appui.IconVideo).FontSize(19).TextColor(t.Accent)
+						historyErr.Set("")
 					}
 				})
-				ui.Column(c).Grow(1).Gap(3).Children(func() {
-					ui.Row(c).FillWidth().Children(func() {
-						ui.Text(c, e.Title).FontSize(13).Bold().Grow(1)
-						statusPill(c, historyDownloadState(e.State))
-					})
-					ui.Text(c, e.URL).FontSize(11).TextColor(t.TextMuted).MaxWidth(700)
-					if e.OutputPath != "" {
-						ui.Text(c, filepath.Base(e.OutputPath)).FontSize(11).TextColor(t.TextMuted)
-					}
-					if e.Error != "" {
-						ui.Text(c, e.Error).FontSize(11).TextColor(t.Danger).MaxWidth(700)
+				ui.Button(a.trFn("Clear all")).OnClick(func() {
+					if err := a.history.Clear(); err != nil {
+						a.showToast(a.tr("Could not clear history: ") + err.Error())
+					} else {
+						a.historyEntries = nil
+						a.historyLoaded = true
+						a.sigs.historyEntries.Set(nil)
 					}
 				})
-				if e.OutputPath != "" {
-					path := e.OutputPath
-					if ui.Row(c.Key("hist-show-"+e.ID)).
-						Background(ui.Color{}).Border(1, t.Border).Radius(8).Size(32, 32).Center().
-						Children(func() {
-							ui.Icon(c, appui.IconFolder).FontSize(16).TextColor(t.TextMuted)
-						}).Clicked() {
-						go mygo.Shell.ShowItemInFolder(path)
-					}
-				}
-				if e.URL != "" {
-					if ui.Row(c.Key("hist-redo-"+e.ID)).
-						Background(ui.Color{}).Border(1, t.Border).Radius(8).Size(32, 32).Center().
-						Children(func() {
-							ui.Icon(c, appui.IconDownload).FontSize(16).TextColor(t.TextMuted)
-						}).Clicked() {
-						if !a.requireTools(true, false) {
-							return
+			})
+			ui.Row().Style(style.Width(style.Fill), style.Gap(8)).Children(func() {
+				ui.TextInput(a.sigs.historyQuery).Placeholder(a.trFn("Search title or URL…")).Style(style.Grow(1))
+				ui.Dynamic(func() {
+					curFilter := a.sigs.historyFilter.Get()
+					for _, filter := range []string{"all", "video", "audio", "error"} {
+						filter := filter
+						label := filter
+						if filter != "all" {
+							label = strings.Title(filter)
 						}
-						settings := a.settingsDraftSnapshot()
-						req := historyDownloadRequest(e, settings.DownloadDir)
-						a.page = PageDownloads
-						a.showToast(a.tr("Queueing: ") + e.Title)
-						if e.SourcePageURL != "" {
-							go a.requeueHistorySource(e, req)
-						} else {
-							go func() {
-								if err := restoreHistoryVideoQuality(&req, e, a.ffmpeg); err != nil {
-									log.Printf("history: could not restore previous video quality for %q: %v", e.OutputPath, err)
-									a.updateOnMain(func() {
-										a.showToast(a.tr("Cannot restore previous quality: ") + err.Error())
-									})
-									return
+						a.toggleBtn("history-"+filter, label, curFilter == filter || (curFilter == "" && filter == "all"), func() {
+							a.historyFilter = filter
+							a.sigs.historyFilter.Set(filter)
+						})
+					}
+				})
+			})
+			ui.Show(func() bool { return len(a.sigs.historyEntries.Get()) == 0 }, func() {
+				emptyStateAction(appui.IconHistory, a.tr("history.empty.title"), a.tr("history.empty.detail"), a.tr("history.empty.action"), func() {
+					a.page = PageDashboard
+					a.sigs.page.Set(PageDashboard)
+				})
+			}, func() {
+				ui.Show(func() bool { return len(filteredEntries()) == 0 }, func() {
+					emptyState(appui.IconHistory, a.tr("No matches"), a.tr("Try another search or filter."))
+				}, func() {
+					ui.List(filteredEntries, func(e services.HistoryEntry) string { return e.ID }, func(e services.HistoryEntry, r ui.ListRow) {
+						ui.Row().Style(style.Width(style.Fill), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Padding(10, 12), style.Radius(12), style.Gap(10), style.Align(style.Center)).Material(glass.Glass{Clarity: 0.2}).Children(func() {
+							ui.Box().Style(style.Width(40), style.Height(40), style.Background(style.Palette.SurfaceHover), style.Radius(10), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+								if e.Mode == string(models.ModeAudioOnly) {
+									ui.Icon(appui.IconMusic).Style(style.FontSize(19), style.TextColor(style.Palette.Accent))
+								} else {
+									ui.Icon(appui.IconVideo).Style(style.FontSize(19), style.TextColor(style.Palette.Accent))
 								}
-								_, err := a.manager.EnqueueContext(context.Background(), req)
-								a.updateOnMain(func() {
-									if err != nil {
-										a.showToast(a.tr("Could not queue download: ") + err.Error())
-										return
-									}
-									a.showToast(a.tr("Queued: ") + req.Title)
+							})
+							ui.Column().Style(style.Grow(1), style.Gap(3)).Children(func() {
+								ui.Row().Style(style.Width(style.Fill)).Children(func() {
+									ui.Text(e.Title).Style(style.FontSize(13), style.FontWeight(style.Bold), style.Grow(1))
+									statusPill(historyDownloadState(e.State))
 								})
-							}()
-						}
-					}
-				}
-				if ui.Row(c.Key("hist-delete-"+e.ID)).
-					Background(ui.Color{}).Border(1, t.Border).Radius(8).Size(32, 32).Center().
-					Children(func() {
-						ui.Icon(c, appui.IconDelete).FontSize(16).TextColor(t.Danger)
-					}).Clicked() {
-					if err := a.history.Delete(e.ID); err != nil {
-						a.showToast(a.tr("Could not delete history entry: ") + err.Error())
-					} else {
-						a.historyLoaded = false
-					}
-				}
+								ui.Text(e.URL).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted), style.MaxWidth(700))
+								if e.OutputPath != "" {
+									ui.Text(filepath.Base(e.OutputPath)).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted))
+								}
+								if e.Error != "" {
+									ui.Text(e.Error).Style(style.FontSize(11), style.TextColor(style.Palette.Danger), style.MaxWidth(700))
+								}
+							})
+							if e.OutputPath != "" {
+								path := e.OutputPath
+								ui.Row().Key("hist-show-"+e.ID).
+									Style(style.Width(32), style.Height(32), style.Background(style.Transparent), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Radius(8), style.Align(style.Center), style.Justify(style.Center)).
+									OnClick(func() {
+										go mygo.Shell.ShowItemInFolder(path)
+									}).
+									Children(func() {
+										ui.Icon(appui.IconFolder).Style(style.FontSize(16), style.TextColor(style.Palette.TextMuted))
+									})
+							}
+							if e.URL != "" {
+								ui.Row().Key("hist-redo-"+e.ID).
+									Style(style.Width(32), style.Height(32), style.Background(style.Transparent), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Radius(8), style.Align(style.Center), style.Justify(style.Center)).
+									OnClick(func() {
+										if !a.requireTools(true, false) {
+											return
+										}
+										settings := a.settingsDraftSnapshot()
+										req := historyDownloadRequest(e, settings.DownloadDir)
+										a.page = PageDownloads
+										a.sigs.page.Set(PageDownloads)
+										a.showToast(a.tr("Queueing: ") + e.Title)
+										if e.SourcePageURL != "" {
+											go a.requeueHistorySource(e, req)
+										} else {
+											go func() {
+												if err := restoreHistoryVideoQuality(&req, e, a.ffmpeg); err != nil {
+													log.Printf("history: could not restore previous video quality for %q: %v", e.OutputPath, err)
+													a.updateOnMain(func() {
+														a.showToast(a.tr("Cannot restore previous quality: ") + err.Error())
+													})
+													return
+												}
+												_, err := a.manager.EnqueueContext(context.Background(), req)
+												a.updateOnMain(func() {
+													if err != nil {
+														a.showToast(a.tr("Could not queue download: ") + err.Error())
+														return
+													}
+													a.showToast(a.tr("Queued: ") + req.Title)
+												})
+											}()
+										}
+									}).
+									Children(func() {
+										ui.Icon(appui.IconDownload).Style(style.FontSize(16), style.TextColor(style.Palette.TextMuted))
+									})
+							}
+							ui.Row().Key("hist-delete-"+e.ID).
+								Style(style.Width(32), style.Height(32), style.Background(style.Transparent), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Radius(8), style.Align(style.Center), style.Justify(style.Center)).
+								OnClick(func() {
+									if err := a.history.Delete(e.ID); err != nil {
+										a.showToast(a.tr("Could not delete history entry: ") + err.Error())
+									} else {
+										loadHistory()
+									}
+								}).
+								Children(func() {
+									ui.Icon(appui.IconDelete).Style(style.FontSize(16), style.TextColor(style.Palette.Danger))
+								})
+						})
+					}).Style(style.Grow(1), style.Gap(8))
+				})
 			})
-		}).Grow(1).Gap(8)
+		})
 	})
 }
 

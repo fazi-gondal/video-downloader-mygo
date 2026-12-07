@@ -11,6 +11,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/glass"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/fazi-gondal/video-downloader-mygo/internal/i18n"
@@ -88,153 +89,185 @@ func mediaHeight(media *models.MediaInfo) int {
 // extractorCollapsible is the page extractor, folded into the Home hero. The
 // trigger keeps the same spot under the search field and the panel grows from
 // it, so the page never swaps to a different layout.
-func (a *App) extractorCollapsible(c *ui.Context, panelWidth float32) {
-	t := c.Theme()
-	parts := ui.CollapsibleBase(c, &a.extractOpen)
-	progress := parts.Progress()
-	a.extractProgress = progress
-	parts.Trigger.
-		AlignSelf(ui.Center).
-		Background(t.Surface).
-		Border(1, t.Border).
-		Radius(999).
-		Padding(8, 16).
-		Gap(6).
-		Children(func() {
-			ui.Icon(c, appui.IconWand).FontSize(14).TextColor(t.Accent)
-			label := a.tr("extractor.link")
-			if a.extractOpen {
-				label = a.tr("extractor.collapse")
+func (a *App) extractorCollapsible(panelWidth float32) {
+	a.ensureSignals()
+	parts := ui.CollapsibleBase(a.sigs.extractOpen)
+	parts.Trigger.Style(
+		s.AlignSelf(s.Center),
+		s.Background(s.Palette.Surface),
+		s.BorderWidth(1),
+		s.BorderColor(s.Palette.Border),
+		s.Radius(999),
+		s.Padding(8, 16),
+		s.Gap(6),
+	).Children(func() {
+		ui.Icon(appui.IconWand).Style(s.FontSize(14), s.TextColor(s.Palette.Accent))
+		ui.Text(func() string {
+			_ = a.sigs.lang.Get()
+			if a.sigs.extractOpen.Get() {
+				return a.tr("extractor.collapse")
 			}
-			ui.Text(c, label).FontSize(13)
-		})
-	parts.Panel(func() {
-		ui.Column(c).Width(panelWidth).MaxWidth(720).AlignSelf(ui.Center).Gap(8).Padding(12, 0, 0, 0).Opacity(progress).Children(func() {
+			return a.tr("extractor.link")
+		}).Style(s.FontSize(13))
+	})
+	parts.Panel(func(panel ui.Element) {
+		ui.Column().Style(s.Width(panelWidth), s.MaxWidth(720), s.AlignSelf(s.Center), s.Gap(8), s.Padding(12, 0, 0, 0)).Children(func() {
 			// Input card — same shape as the Home search field.
-			ui.Row(c).FillWidth().Material(glass.Glass{Clarity: 0.25}).Border(1, t.Border).Radius(12).Padding(8, 10).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Icon(c, appui.IconWand).FontSize(18).TextColor(t.TextMuted).Width(20)
-				ui.TextInput(c, &a.extractInput).Label(a.tr("extractor.urlLabel")).Placeholder(a.tr("extractor.placeholder")).Grow(1).OnSubmit(a.startExtract)
-				btn := ui.PrimaryButton(c.Key("extract-resolve"), a.tr("extractor.resolve"))
-				if a.extractBusy {
-					btn.Disabled(true)
-				}
-				if btn.Clicked() {
+			ui.Row().Style(s.Width(s.Fill), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Radius(12), s.Padding(8, 10), s.Gap(8), s.Align(s.Center)).Material(glass.Glass{Clarity: 0.25}).Children(func() {
+				ui.Icon(appui.IconWand).Style(s.FontSize(18), s.TextColor(s.Palette.TextMuted), s.Width(20))
+				ui.TextInput(a.sigs.extractInput).Placeholder(a.trFn("extractor.placeholder")).OnSubmit(func() {
+					a.extractInput = a.sigs.extractInput.Peek()
 					a.startExtract()
-				}
+				}).Label(a.trFn("extractor.urlLabel")).Style(s.Grow(1))
+				ui.PrimaryButton(a.trFn("extractor.resolve")).Key("extract-resolve").Disabled(a.sigs.extractBusy).OnClick(func() {
+					a.extractInput = a.sigs.extractInput.Peek()
+					a.startExtract()
+				})
 			})
 
-			ui.Text(c, a.tr("extractor.hint")).FontSize(11).TextColor(t.TextMuted)
+			ui.Text(a.trFn("extractor.hint")).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
 
-			if a.extractError != "" {
-				ui.Row(c).FillWidth().Background(t.Surface).Border(1, t.Danger).Radius(10).Padding(10, 12).Children(func() {
-					ui.Text(c, a.extractError).FontSize(13).TextColor(t.Danger).Grow(1)
+			ui.Show(func() bool { return a.sigs.extractError.Get() != "" }, func() {
+				ui.Row().Style(s.Width(s.Fill), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Danger), s.Radius(10), s.Padding(10, 12)).Children(func() {
+					ui.Text(a.sigs.extractError).Style(s.FontSize(13), s.TextColor(s.Palette.Danger), s.Grow(1))
 				})
-			}
+			})
 
-			if a.extractBusy {
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Spinner(c)
-					ui.Text(c, a.tr("extractor.busy")).FontSize(12).TextColor(t.TextMuted)
+			ui.Show(a.sigs.extractBusy, func() {
+				ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+					ui.Spinner()
+					ui.Text(a.trFn("extractor.busy")).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 				})
-			}
+			})
 
-			if a.extractResult != nil {
-				a.extractorResultCard(c)
-			}
+			ui.Show(func() bool { return a.sigs.extractResult.Get() != nil }, func() {
+				a.extractorResultCard()
+			})
 		})
 	})
 }
 
-func (a *App) extractorResultCard(c *ui.Context) {
-	t := c.Theme()
-	res := a.extractResult
+func (a *App) extractorResultCard() {
+	res := a.sigs.extractResult.Peek()
+	if res == nil {
+		return
+	}
 	title := strings.TrimSpace(res.Title)
 	if title == "" {
 		title = a.tr("extractor.fallback")
 	}
 
-	selected := 0
-	for i := range a.extractItems {
-		if a.extractSelected[i] {
-			selected++
-		}
-	}
-
-	ui.Column(c).FillWidth().MaxWidth(720).Material(glass.Glass{Clarity: 0.2}).Border(1, t.Border).Radius(14).Padding(14, 16).Gap(10).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
-			ui.Box(c).Size(32, 32).Background(t.Accent).Radius(9).Center().Children(func() {
-				ui.Icon(c, appui.IconWand).FontSize(16).TextColor(ui.Color{R: 255, G: 255, B: 255, A: 255})
+	ui.Column().Style(s.Width(s.Fill), s.MaxWidth(720), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Radius(14), s.Padding(14, 16), s.Gap(10)).Material(glass.Glass{Clarity: 0.2}).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10)).Children(func() {
+			ui.Box().Style(s.Width(32), s.Height(32), s.Background(s.Palette.Accent), s.Radius(9), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+				ui.Icon(appui.IconWand).Style(s.FontSize(16), s.TextColor(s.RGB(255, 255, 255)))
 			})
-			ui.Column(c).Grow(1).Gap(2).Children(func() {
-				ui.Text(c, title).FontSize(15).Bold().MaxWidth(540).Ellipsis("…")
-				meta := i18n.Count(a.lang, len(res.Videos), "extractor.countOne", "extractor.countMany")
-				if host := hostLabel(res.PageURL); host != "" {
-					meta += " · " + host
-				}
-				ui.Text(c, meta).FontSize(11).TextColor(t.TextMuted).Ellipsis("…")
+			ui.Column().Style(s.Grow(1), s.Gap(2)).Children(func() {
+				ui.Text(title).Style(s.FontSize(15), s.FontWeight(s.Bold), s.MaxWidth(540), s.Ellipsis("…"))
+				ui.Text(func() string {
+					lang := a.sigs.lang.Get()
+					meta := i18n.Count(lang, len(res.Videos), "extractor.countOne", "extractor.countMany")
+					if host := hostLabel(res.PageURL); host != "" {
+						meta += " · " + host
+					}
+					return meta
+				}).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.Ellipsis("…"))
 			})
 		})
 
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			if ui.Button(c.Key("extract-select-all"), a.tr("extractor.selectAll")).Clicked() {
+		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+			ui.Button(a.trFn("extractor.selectAll")).Key("extract-select-all").OnClick(func() {
+				if a.extractSelected == nil {
+					a.extractSelected = map[int]bool{}
+				}
 				for i := range a.extractItems {
 					a.extractSelected[i] = true
 				}
 				a.invalidate()
-			}
-			if ui.Button(c.Key("extract-select-none"), a.tr("extractor.selectNone")).Clicked() {
+			})
+			ui.Button(a.trFn("extractor.selectNone")).Key("extract-select-none").OnClick(func() {
 				a.extractSelected = map[int]bool{}
 				a.invalidate()
-			}
-			ui.Spacer(c).Grow(1)
-			ui.Text(c, a.tr("extractor.selected", map[string]any{"n": selected})).FontSize(12).TextColor(t.TextMuted)
+			})
+			ui.Spacer().Style(s.Grow(1))
+			ui.Text(func() string {
+				_ = a.sigs.extractSelVer.Get()
+				_ = a.sigs.lang.Get()
+				selected := 0
+				for i := range a.extractItems {
+					if a.extractSelected[i] {
+						selected++
+					}
+				}
+				return a.tr("extractor.selected", map[string]any{"n": selected})
+			}).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 		})
 
-		ui.Box(c).FillWidth().Height(1).Background(t.Border)
+		ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(s.Palette.Border))
 
-		for i := range a.extractItems {
-			index := i
-			item := a.extractItems[i]
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-				on := a.extractSelected[index]
-				checkbox := ui.Checkbox(c.Key(fmt.Sprintf("extract-entry-%d", index)), &on, "").Label(fmt.Sprintf("extract-entry-label-%d", index))
-				if checkbox.Changed() {
-					a.extractSelected[index] = on
-					a.invalidate()
-				}
-				ui.Column(c).Grow(1).Gap(1).Children(func() {
-					ui.Text(c, a.extractItemTitle(index)).FontSize(13).MaxWidth(500).Ellipsis("…")
-					ui.Text(c, a.extractItemMeta(item)).FontSize(11).TextColor(t.TextMuted).Ellipsis("…")
+		ui.Dynamic(func() {
+			items := a.sigs.extractItems.Get()
+			for i := range items {
+				index := i
+				item := items[i]
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+					onSig := ui.NewSignal(a.extractSelected[index])
+					ui.Watch(func() bool {
+						_ = a.sigs.extractSelVer.Get()
+						return a.extractSelected[index]
+					}, func(v, _ bool) {
+						onSig.Set(v)
+					})
+					ui.Checkbox(onSig, "").Key(fmt.Sprintf("extract-entry-%d", index)).Label(fmt.Sprintf("extract-entry-label-%d", index)).OnChange(func() {
+						if a.extractSelected == nil {
+							a.extractSelected = map[int]bool{}
+						}
+						a.extractSelected[index] = onSig.Peek()
+						a.sigs.extractSelVer.Set(a.sigs.extractSelVer.Peek() + 1)
+					})
+					ui.Column().Style(s.Grow(1), s.Gap(1)).Children(func() {
+						ui.Text(a.extractItemTitle(index)).Style(s.FontSize(13), s.MaxWidth(500), s.Ellipsis("…"))
+						ui.Text(a.extractItemMeta(item)).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.Ellipsis("…"))
+					})
+					ui.Button(a.trFn("extractor.copy")).Key(fmt.Sprintf("extract-copy-%d", index)).OnClick(func() {
+						mygo.Clipboard.WriteText(item.video.MediaURL)
+						a.showToast(a.tr("extractor.copiedOne"))
+					})
 				})
-				if ui.Button(c.Key(fmt.Sprintf("extract-copy-%d", index)), a.tr("extractor.copy")).Clicked() {
-					mygo.Clipboard.WriteText(item.video.MediaURL)
-					a.showToast(a.tr("extractor.copiedOne"))
-				}
-			})
-		}
+			}
+		})
 
-		ui.Box(c).FillWidth().Height(1).Background(t.Border)
+		ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(s.Palette.Border))
 
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			if ui.Button(c.Key("extract-copy-all"), a.tr("extractor.copyAll")).Clicked() {
+		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+			ui.Button(a.tr("extractor.copyAll")).Key("extract-copy-all").OnClick(func() {
 				urls := make([]string, 0, len(res.Videos))
 				for _, video := range res.Videos {
 					urls = append(urls, video.MediaURL)
 				}
 				mygo.Clipboard.WriteText(strings.Join(urls, "\n"))
 				a.showToast(a.tr("extractor.copiedMany", map[string]any{"n": len(urls)}))
-			}
-			if ui.Button(c.Key("extract-download-all"), a.tr("extractor.downloadAll")).Clicked() {
+			})
+			ui.Button(a.tr("extractor.downloadAll")).Key("extract-download-all").OnClick(func() {
 				a.downloadAllExtracted()
-			}
-			ui.Spacer(c).Grow(1)
-			label := a.tr("extractor.continueOne")
-			if selected > 1 {
-				label = a.tr("extractor.continue", map[string]any{"n": selected})
-			}
-			if ui.PrimaryButton(c.Key("extract-continue"), label).Clicked() {
+			})
+			ui.Spacer().Style(s.Grow(1))
+			ui.PrimaryButton(func() string {
+				_ = a.sigs.extractSelVer.Get()
+				_ = a.sigs.lang.Get()
+				selected := 0
+				for i := range a.extractItems {
+					if a.extractSelected[i] {
+						selected++
+					}
+				}
+				if selected > 1 {
+					return a.tr("extractor.continue", map[string]any{"n": selected})
+				}
+				return a.tr("extractor.continueOne")
+			}).Key("extract-continue").OnClick(func() {
 				a.continueExtract()
-			}
+			})
 		})
 	})
 }
@@ -508,8 +541,9 @@ func (a *App) downloadAllExtracted() {
 // heroContentWidth is the hero's content width: the window minus the sidebar,
 // the page padding (16 each side) and the hero padding (40 each side), capped
 // at 720. Panels inside a shrink-to-fit container need it explicitly.
-func heroContentWidth(c *ui.Context) float32 {
-	windowWidth, _ := c.Size()
+func heroContentWidth() float32 {
+	c := ui.Current()
+	windowWidth := c.Size().Peek().Width
 	width := windowWidth - sidebarWidth - 2*pageInset - 2*heroInset
 	if width > contentMaxWidth {
 		width = contentMaxWidth
@@ -522,8 +556,9 @@ func heroContentWidth(c *ui.Context) float32 {
 
 // pageContentWidth is the width available inside a normal page: window minus
 // sidebar and page padding, capped at 720.
-func pageContentWidth(c *ui.Context) float32 {
-	windowWidth, _ := c.Size()
+func pageContentWidth() float32 {
+	c := ui.Current()
+	windowWidth := c.Size().Peek().Width
 	width := windowWidth - sidebarWidth - 2*pageInset
 	if width > contentMaxWidth {
 		width = contentMaxWidth

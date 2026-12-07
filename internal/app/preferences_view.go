@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/plugins/glass"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/fazi-gondal/video-downloader-mygo/internal/config"
@@ -136,112 +137,131 @@ func validateSettingsDraft(draft refinedSettingsDraft) (config.AppSettings, erro
 	return settings, nil
 }
 
-func (a *App) refinedSettingsPage(c *ui.Context) {
+func (a *App) refinedSettingsPage() {
+	a.ensureSignals()
 	a.ensureSettingsDraft()
-	t := c.Theme()
-	page := ui.Scroll(c).Grow(1).Gap(14)
+
+	page := ui.ScrollView().Style(s.Grow(1), s.Gap(14))
 
 	page.Children(func() {
-		settingsCard(c, appui.IconSettings, a.tr("Appearance"), a.tr("Choose how MyGo follows your system theme."), func() {
-			ui.Row(c).FillWidth().Gap(10).Children(func() {
-				a.themeCard(c, "light", appui.IconSun, a.tr("Light"))
-				a.themeCard(c, "dark", appui.IconMoon, a.tr("Dark"))
-				a.themeCard(c, "system", appui.IconMonitor, a.tr("System"))
+		settingsCard(appui.IconSettings, a.trFn("Appearance"), a.trFn("Choose how MyGo follows your system theme."), func() {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
+				a.themeCard("light", appui.IconSun, a.trFn("Light"))
+				a.themeCard("dark", appui.IconMoon, a.trFn("Dark"))
+				a.themeCard("system", appui.IconMonitor, a.trFn("System"))
 			})
 		})
 
-		settingsCard(c, appui.IconMonitor, a.tr("settings.language.title"), a.tr("settings.language.desc"), func() {
-			options := []string{a.tr("settings.language.system"), "简体中文", "English"}
+		settingsCard(appui.IconMonitor, a.trFn("settings.language.title"), a.trFn("settings.language.desc"), func() {
 			values := []string{"system", "zh-Hans", "en"}
-			current := options[0]
-			for i, value := range values {
-				if a.settingsDraft.Language == value {
-					current = options[i]
-				}
+			optionsFn := func() []string {
+				_ = a.sigs.lang.Get()
+				return []string{a.tr("settings.language.system"), "简体中文", "English"}
 			}
-			if ui.Select(c, &current, options).Width(220).Changed() {
-				for i, option := range options {
-					if option == current {
+			currentLabel := func() string {
+				lang := a.sigs.draftLanguage.Get()
+				opts := optionsFn()
+				for i, v := range values {
+					if lang == v {
+						return opts[i]
+					}
+				}
+				return opts[0]
+			}
+			selSig := ui.NewSignal(currentLabel())
+			ui.Watch(currentLabel, func(v, _ string) {
+				selSig.Set(v)
+			})
+			ui.Select(selSig, optionsFn).Style(s.Width(220)).OnChange(func() {
+				chosen := selSig.Peek()
+				opts := optionsFn()
+				for i, option := range opts {
+					if option == chosen {
 						a.settingsDraft.Language = values[i]
+						a.sigs.draftLanguage.Set(values[i])
 						a.persistLanguage()
+						locale := a.preferredLocale()
+						a.lang = locale
+						a.sigs.lang.Set(locale)
 						break
 					}
 				}
-				a.invalidate()
-			}
+			})
 		})
 
-		settingsCard(c, appui.IconFolder, a.tr("Download location"), a.tr("Files are saved here unless a request chooses another folder."), func() {
-			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Icon(c, appui.IconFolder).FontSize(16).TextColor(t.TextMuted)
-				ui.TextInput(c, &a.settingsDraft.DownloadDir).Grow(1).Placeholder(a.tr("Download folder"))
-				if ui.Button(c, a.tr("Browse…")).Clicked() {
+		settingsCard(appui.IconFolder, a.trFn("Download location"), a.trFn("Files are saved here unless a request chooses another folder."), func() {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+				ui.Icon(appui.IconFolder).Style(s.FontSize(16), s.TextColor(s.Palette.TextMuted))
+				ui.TextInput(a.sigs.draftDownloadDir).Placeholder(a.trFn("Download folder")).Style(s.Grow(1))
+				ui.Button(a.trFn("Browse…")).OnClick(func() {
 					go a.pickDownloadDir()
-				}
+				})
 			})
 		})
 
-		settingsCard(c, appui.IconRefresh, a.tr("Performance"), a.tr("Choose how many downloads or fragments may run in parallel."), func() {
-			performanceSliderRow(c, a.tr("Downloads"), a.tr("Maximum concurrent downloads"), &a.maxConcurrentSlider, 1, 16)
-			performanceSliderRow(c, a.tr("Fragments"), a.tr("Concurrent fragments per download"), &a.concurrentFragmentsSlider, 1, 32)
+		settingsCard(appui.IconRefresh, a.trFn("Performance"), a.trFn("Choose how many downloads or fragments may run in parallel."), func() {
+			performanceSliderRow(a.trFn("Downloads"), a.tr("Maximum concurrent downloads"), a.sigs.maxConcurrentSlider, 1, 16)
+			performanceSliderRow(a.trFn("Fragments"), a.tr("Concurrent fragments per download"), a.sigs.concurrentFragmentsSlider, 1, 32)
 		})
 
-		settingsCard(c, appui.IconDownload, a.tr("Media defaults"), a.tr("These options are applied to new download requests."), func() {
-			ui.Checkbox(c, &a.settingsDraft.EmbedThumbnail, a.tr("Embed thumbnail"))
-			ui.Checkbox(c, &a.settingsDraft.EmbedMetadata, a.tr("Embed metadata and chapters"))
-			ui.Checkbox(c, &a.settingsDraft.MultiAudio, a.tr("Download multiple audio tracks when available"))
-			ui.Checkbox(c, &a.settingsDraft.PreferVP9Video, a.tr("Prefer VP9 video in MKV or WebM"))
+		settingsCard(appui.IconDownload, a.trFn("Media defaults"), a.trFn("These options are applied to new download requests."), func() {
+			ui.Checkbox(a.sigs.draftEmbedThumbnail, a.tr("Embed thumbnail"))
+			ui.Checkbox(a.sigs.draftEmbedMetadata, a.tr("Embed metadata and chapters"))
+			ui.Checkbox(a.sigs.draftMultiAudio, a.tr("Download multiple audio tracks when available"))
+			ui.Checkbox(a.sigs.draftPreferVP9Video, a.tr("Prefer VP9 video in MKV or WebM"))
 		})
 
-		settingsCard(c, appui.IconVideo, a.tr("Subtitles"), a.tr("Use comma-separated yt-dlp language codes, such as en, ur, or all."), func() {
-			ui.Checkbox(c, &a.settingsDraft.WriteSubtitles, a.tr("Write subtitles by default"))
-			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, a.tr("Languages")).FontSize(12).TextColor(t.TextMuted).Width(86)
-				ui.TextInput(c, &a.settingsSubtitleLangs).Grow(1).Placeholder(a.tr("all, en, ur"))
+		settingsCard(appui.IconVideo, a.trFn("Subtitles"), a.trFn("Use comma-separated yt-dlp language codes, such as en, ur, or all."), func() {
+			ui.Checkbox(a.sigs.draftWriteSubtitles, a.tr("Write subtitles by default"))
+			ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+				ui.Text(a.trFn("Languages")).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.Width(86))
+				ui.TextInput(a.sigs.settingsSubtitleLangs).Placeholder(a.trFn("all, en, ur")).Style(s.Grow(1))
 			})
 		})
 
-		settingsCard(c, appui.IconLink, a.tr("Network"), a.tr("Optional proxy, browser cookies, and a per-download rate limit."), func() {
-			settingsLabeledInput(c, a.tr("Proxy"), &a.settingsDraft.Proxy, a.tr("http://… or socks5://…"))
-			settingsLabeledInput(c, a.tr("Cookies"), &a.settingsDraft.CookiesBrowser, a.tr("chrome, firefox, edge…"))
-			settingsLabeledInput(c, a.tr("Rate limit"), &a.settingsRateLimit, a.tr("0 = unlimited (Kbps)"))
+		settingsCard(appui.IconLink, a.trFn("Network"), a.trFn("Optional proxy, browser cookies, and a per-download rate limit."), func() {
+			settingsLabeledInput(a.trFn("Proxy"), a.sigs.draftProxy, a.trFn("http://… or socks5://…"))
+			settingsLabeledInput(a.trFn("Cookies"), a.sigs.draftCookiesBrowser, a.trFn("chrome, firefox, edge…"))
+			settingsLabeledInput(a.trFn("Rate limit"), a.sigs.settingsRateLimit, a.trFn("0 = unlimited (Kbps)"))
 		})
 
-		settingsCard(c, appui.IconVideo, a.tr("settings.aryplus.title"), a.tr("settings.aryplus.desc"), func() {
-			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, a.tr("settings.aryplus.key")).FontSize(12).TextColor(t.TextMuted).Width(86)
-				ui.TextInput(c, &a.settingsDraft.ARYPlusAPIKey).Grow(1).Password().Placeholder(a.tr("settings.aryplus.placeholder"))
-				if strings.TrimSpace(a.settingsDraft.ARYPlusAPIKey) != "" {
-					if ui.Button(c, a.tr("settings.aryplus.restore")).Clicked() {
+		settingsCard(appui.IconVideo, a.trFn("settings.aryplus.title"), a.trFn("settings.aryplus.desc"), func() {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+				ui.Text(a.trFn("settings.aryplus.key")).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.Width(86))
+				ui.TextInput(a.sigs.draftARYPlusAPIKey).Password(true).Placeholder(a.trFn("settings.aryplus.placeholder")).Style(s.Grow(1))
+				ui.Show(func() bool { return strings.TrimSpace(a.sigs.draftARYPlusAPIKey.Get()) != "" }, func() {
+					ui.Button(a.trFn("settings.aryplus.restore")).OnClick(func() {
 						a.settingsDraft.ARYPlusAPIKey = ""
-						a.invalidate()
-					}
-				}
+						a.sigs.draftARYPlusAPIKey.Set("")
+					})
+				})
 			})
 		})
 
-		settingsCard(c, nil, a.tr("Custom headers"), a.tr("One header per line in the form Key: Value."), func() {
-			ui.TextArea(c, &a.settingsHeaders).FillWidth().Height(86).Placeholder(a.tr("Accept-Language: en-US"))
+		settingsCard(nil, a.trFn("Custom headers"), a.trFn("One header per line in the form Key: Value."), func() {
+			ui.TextArea(a.sigs.settingsHeaders).Placeholder(a.trFn("Accept-Language: en-US")).Style(s.Width(s.Fill), s.Height(86))
 		})
 
-		settingsCard(c, appui.IconConverter, a.tr("Conversion"), a.tr("Defaults used by the local FFmpeg converter."), func() {
-			ui.Checkbox(c, &a.settingsDraft.KeepOriginals, a.tr("Keep originals after conversion"))
+		settingsCard(appui.IconConverter, a.trFn("Conversion"), a.trFn("Defaults used by the local FFmpeg converter."), func() {
+			ui.Checkbox(a.sigs.draftKeepOriginals, a.tr("Keep originals after conversion"))
 		})
 
-		settingsCard(c, appui.IconAbout, a.tr("settings.tools.title"), a.tr("settings.tools.desc"), func() {
-			a.toolsCardContent(c)
+		settingsCard(appui.IconAbout, a.trFn("settings.tools.title"), a.trFn("settings.tools.desc"), func() {
+			a.toolsCardContent()
 		})
 
-		ui.Row(c).FillWidth().Gap(8).Children(func() {
-			if ui.Button(c, a.tr("Export settings")).Clicked() {
+		ui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+			ui.Button(a.trFn("Export settings")).OnClick(func() {
+				a.syncSignalsToSettingsDraft()
 				settings := a.settingsDraftSnapshot()
 				go a.exportSettings(settings)
-			}
-			if ui.Button(c, a.tr("Import settings")).Clicked() {
+			})
+			ui.Button(a.trFn("Import settings")).OnClick(func() {
 				go a.importSettings()
-			}
-			ui.Spacer(c).Grow(1)
-			if ui.PrimaryButton(c, a.tr("Save settings")).Clicked() {
+			})
+			ui.Spacer().Style(s.Grow(1))
+			ui.PrimaryButton(a.trFn("Save settings")).OnClick(func() {
+				a.syncSignalsToSettingsDraft()
 				draft := refinedSettingsDraft{
 					settings:       a.settingsDraftSnapshot(),
 					maxConcurrent:  strconv.Itoa(int(a.maxConcurrentSlider)),
@@ -268,228 +288,193 @@ func (a *App) refinedSettingsPage(c *ui.Context) {
 				}
 				a.settingsRateLimit = strconv.Itoa(saved.RateLimitKbps)
 				a.settingsSubtitleLangs = strings.Join(saved.SubtitleLangs, ", ")
+				a.syncSettingsDraftToSignals()
 				if a.manager != nil {
 					a.manager.SetMaxWorkers(saved.MaxConcurrent)
 				}
 				a.showToast(a.tr("Settings saved"))
-			}
+			})
 		})
 	})
 }
 
-func (a *App) refinedAboutPage(c *ui.Context) {
-	t := c.Theme()
+func (a *App) refinedAboutPage() {
 	// Center the card vertically: 1 unit of space above, 2 below (matches reference).
-	ui.Column(c).Grow(1).FillWidth().Children(func() {
-		ui.Spacer(c).Grow(1)
-		ui.Scroll(c).FillWidth().Children(func() {
-			ui.Column(c).FillWidth().Center().Padding(0, 16).Children(func() {
+	ui.Column().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
+		ui.Spacer().Style(s.Grow(1))
+		ui.ScrollView().Style(s.Width(s.Fill)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Padding(0, 16)).Children(func() {
 				// ── card ─────────────────────────────────────────────────────
-				ui.Column(c).Width(620).Background(t.Surface).Border(1, t.Border).Radius(16).Padding(36, 40).Gap(14).AlignItems(ui.Center).Children(func() {
-
+				ui.Column().Style(s.Width(620), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Radius(16), s.Padding(36, 40), s.Gap(14), s.Align(s.Center)).Children(func() {
 					// Logo
-					ui.Box(c).Size(84, 84).Background(t.Accent).Radius(20).Center().Children(func() {
-						ui.Icon(c, appui.IconDownload).FontSize(40).TextColor(ui.Color{R: 255, G: 255, B: 255, A: 255})
+					ui.Box().Style(s.Width(84), s.Height(84), s.Background(s.Palette.Accent), s.Radius(20), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+						ui.Icon(appui.IconDownload).Style(s.FontSize(40), s.TextColor(s.RGB(255, 255, 255)))
 					})
 
 					// App name
-					ui.Text(c, a.tr("Video Downloader")).FontSize(28).Bold()
+					ui.Text(a.trFn("Video Downloader")).Style(s.FontSize(28), s.FontWeight(s.Bold))
 
 					// Version pill
-					ui.Row(c).Background(t.SurfaceHover).Border(1, t.Border).Radius(999).Padding(5, 14).Children(func() {
-						ui.Text(c, a.tr("v3.4.0 · Open-source media downloader")).FontSize(12).Bold().TextColor(t.TextMuted)
+					ui.Row().Style(s.Background(s.Palette.SurfaceHover), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Radius(999), s.Padding(5, 14)).Children(func() {
+						ui.Text(a.trFn("v3.4.0 · Open-source media downloader")).Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(s.Palette.TextMuted))
 					})
 
 					// Description
-					ui.Text(c, a.tr("Download, convert, and organize media from YouTube, TikTok, Instagram, X, ARY Plus, and more. Native Go desktop app — fast, lightweight, no Electron.")).
-						FontSize(14).TextColor(t.TextMuted).MaxWidth(460)
+					ui.Text(a.trFn("Download, convert, and organize media from YouTube, TikTok, Instagram, X, ARY Plus, and more. Native Go desktop app — fast, lightweight, no Electron.")).
+						Style(s.FontSize(14), s.TextColor(s.Palette.TextMuted), s.MaxWidth(460))
 
 					// Divider
-					ui.Box(c).FillWidth().Height(1).Background(t.Border)
+					ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(s.Palette.Border))
 
 					// Developer credit
-					ui.Text(c, a.tr("Developed by Faizan Gondal")).FontSize(14).Bold()
+					ui.Text(a.trFn("Developed by Faizan Gondal")).Style(s.FontSize(14), s.FontWeight(s.Bold))
 
 					// Link buttons row (outlined style)
-					ui.Row(c).Gap(8).Wrap().Justify(ui.Center).Children(func() {
-						aboutLinkBtn(c, t, appui.IconLink, "GitHub", "https://github.com/fazi-gondal")
-						aboutLinkBtn(c, t, appui.IconLink, "Website", "https://codewithfazi.vercel.app/")
-						aboutLinkBtn(c, t, appui.IconVideo, "Reference app", "https://github.com/fazi-gondal/Video-Downloader")
-						aboutLinkBtn(c, t, appui.IconDownload, "Repository", "https://github.com/fazi-gondal/video-downloader-mygo")
-						aboutLinkBtn(c, t, appui.IconSettings, "Report issue", "https://github.com/fazi-gondal/video-downloader-mygo/issues")
+					ui.Row().Style(s.Gap(8), s.Wrap(true), s.Justify(s.Center)).Children(func() {
+						aboutLinkBtn(appui.IconLink, "GitHub", "https://github.com/fazi-gondal")
+						aboutLinkBtn(appui.IconLink, "Website", "https://codewithfazi.vercel.app/")
+						aboutLinkBtn(appui.IconVideo, "Reference app", "https://github.com/fazi-gondal/Video-Downloader")
+						aboutLinkBtn(appui.IconDownload, "Repository", "https://github.com/fazi-gondal/video-downloader-mygo")
+						aboutLinkBtn(appui.IconSettings, "Report issue", "https://github.com/fazi-gondal/video-downloader-mygo/issues")
 					})
 
 					// Tech stack label + chips
-					ui.Text(c, a.tr("BUILT WITH")).FontSize(10).Bold().TextColor(t.TextMuted)
-					ui.Row(c).Gap(8).Wrap().Justify(ui.Center).Children(func() {
-						techChip(c, "Go")
-						techChip(c, "MyGo")
-						techChip(c, "yt-dlp")
-						techChip(c, "FFmpeg")
+					ui.Text(a.trFn("BUILT WITH")).Style(s.FontSize(10), s.FontWeight(s.Bold), s.TextColor(s.Palette.TextMuted))
+					ui.Row().Style(s.Gap(8), s.Wrap(true), s.Justify(s.Center)).Children(func() {
+						techChip("Go")
+						techChip("MyGo")
+						techChip("yt-dlp")
+						techChip("FFmpeg")
 					})
 
 					// License line
-					ui.Link(c, a.tr("© 2026 Faizan Gondal · MIT License"), "https://github.com/fazi-gondal/video-downloader-mygo/blob/main/LICENSE").FontSize(12)
+					ui.Link(a.trFn("© 2026 Faizan Gondal · MIT License"), "https://github.com/fazi-gondal/video-downloader-mygo/blob/main/LICENSE").Style(s.FontSize(12))
 				})
 			})
 		})
-		ui.Spacer(c).Grow(2)
+		ui.Spacer().Style(s.Grow(2))
 	})
 }
 
 // aboutLinkBtn renders an outlined button that opens a URL when clicked.
-func aboutLinkBtn(c *ui.Context, t *ui.Theme, icon *ui.SVG, label, url string) {
-	ui.Row(c.Key("abt-"+label)).
-		Background(ui.Color{}).
-		Border(1, t.Border).
-		Radius(10).
-		Padding(10, 16).
-		Gap(6).
-		AlignItems(ui.Center).
+func aboutLinkBtn(icon *ui.SVG, label, url string) {
+	ui.Row().Key("abt-"+label).
+		Style(s.Background(s.Transparent), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Radius(10), s.Padding(10, 16), s.Gap(6), s.Align(s.Center)).
 		Children(func() {
-			ui.Icon(c, icon).FontSize(14).TextColor(t.TextMuted)
-			ui.Link(c, label, url).FontSize(13)
+			ui.Icon(icon).Style(s.FontSize(14), s.TextColor(s.Palette.TextMuted))
+			ui.Link(label, url).Style(s.FontSize(13))
 		})
 }
 
 // settingsCard renders a glass surface card section. icon may be nil to omit the
 // leading accent icon (matches the reference _section header style when provided).
-func settingsCard(c *ui.Context, icon *ui.SVG, title, subtitle string, children func()) {
-	t := c.Theme()
-	ui.Column(c).FillWidth().Material(glass.Glass{Clarity: 0.2}).Border(1, t.Border).Radius(12).Padding(16, 18).Gap(10).Children(func() {
+func settingsCard[T1, T2 ui.StringValue](icon *ui.SVG, title T1, subtitle T2, children func()) {
+	ui.Column().Style(s.Width(s.Fill), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Radius(12), s.Padding(16, 18), s.Gap(10)).Material(glass.Glass{Clarity: 0.2}).Children(func() {
 		// Header: icon (accent) + bold title on one row
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+		ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
 			if icon != nil {
-				ui.Icon(c, icon).FontSize(18).TextColor(t.Accent)
+				ui.Icon(icon).Style(s.FontSize(18), s.TextColor(s.Palette.Accent))
 			}
-			ui.Text(c, title).FontSize(14).Bold()
+			ui.Text(title).Style(s.FontSize(14), s.FontWeight(s.Bold))
 		})
-		if subtitle != "" {
-			ui.Text(c, subtitle).FontSize(11).TextColor(t.TextMuted).MaxWidth(680)
-		}
+		ui.Text(subtitle).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.MaxWidth(680))
 		children()
 	})
 }
 
-func performanceSliderRow(c *ui.Context, label, accessibleLabel string, value *float64, min, max float64) {
-	t := c.Theme()
-	ui.Row(c).FillWidth().Material(glass.Glass{Clarity: 0.45}).Border(1, t.Border).Radius(10).Padding(10, 12).Gap(12).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, label).FontSize(12).TextColor(t.TextMuted).Width(86)
-		ui.StepSlider(c, value, min, max, 1).Label(accessibleLabel).Grow(1)
-		ui.Text(c, strconv.Itoa(int(*value))).FontSize(13).Bold().TextColor(t.Accent).Width(28)
+func performanceSliderRow[V ui.StringValue](label V, accessibleLabel string, value *ui.Signal[float64], min, max float64) {
+	ui.Row().Style(s.Width(s.Fill), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Radius(10), s.Padding(10, 12), s.Gap(12), s.Align(s.Center)).Material(glass.Glass{Clarity: 0.45}).Children(func() {
+		ui.Text(label).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.Width(86))
+		ui.StepSlider(value, min, max, 1).Label(accessibleLabel).Style(s.Grow(1))
+		ui.Text(func() string { return strconv.Itoa(int(value.Get())) }).Style(s.FontSize(13), s.FontWeight(s.Bold), s.TextColor(s.Palette.Accent), s.Width(28))
 	})
 }
 
-func settingsLabeledInput(c *ui.Context, label string, value *string, placeholder string) {
-	t := c.Theme()
-	ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, label).FontSize(12).TextColor(t.TextMuted).Width(86)
-		ui.TextInput(c, value).Grow(1).Placeholder(placeholder)
+func settingsLabeledInput[V1, V2 ui.StringValue](label V1, value *ui.Signal[string], placeholder V2) {
+	ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+		ui.Text(label).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.Width(86))
+		ui.TextInput(value).Placeholder(placeholder).Style(s.Grow(1))
 	})
 }
 
 // themeCard renders an icon card for one theme mode (light / dark / system).
-// Matches the reference _ThemeSelector: unselected cards have a surface fill
-// and a 1px muted border; selected gets PRIMARY_CONTAINER-equivalent tint + 1.5px accent border.
-func (a *App) themeCard(c *ui.Context, mode string, icon *ui.SVG, label string) {
+func (a *App) themeCard(mode string, icon *ui.SVG, label func() string) {
 	a.ensureSettingsDraft()
-	t := c.Theme()
-	selected := a.settingsDraft.ThemeMode == mode
-	var borderWidth float32
-	var borderColor, bgColor, iconColor ui.Color
-	if selected {
-		borderWidth = 2
-		borderColor = t.Accent
-		bgColor = ui.Color{R: t.Accent.R, G: t.Accent.G, B: t.Accent.B, A: 28}
-		iconColor = t.Accent
-	} else {
-		borderWidth = 1
-		borderColor = t.Border
-		bgColor = t.SurfaceHover
-		iconColor = t.TextMuted
-	}
-	var row ui.Element
-	if selected {
-		row = ui.Column(c.Key("theme-card-"+mode)).
-			Grow(1).
-			Background(bgColor).
-			Border(borderWidth, borderColor).
-			Radius(10).
-			Padding(14, 10).
-			Gap(6).
-			AlignItems(ui.Center).
-			Children(func() {
-				ui.Icon(c, icon).FontSize(22).TextColor(iconColor)
-				ui.Text(c, label).FontSize(13).Bold()
-			})
-	} else {
-		row = ui.Column(c.Key("theme-card-"+mode)).
-			Grow(1).
-			Material(glass.Glass{Clarity: 0.3}).
-			Border(borderWidth, borderColor).
-			Radius(10).
-			Padding(14, 10).
-			Gap(6).
-			AlignItems(ui.Center).
-			Children(func() {
-				ui.Icon(c, icon).FontSize(22).TextColor(iconColor)
-				ui.Text(c, label).FontSize(13).Bold()
-			})
-	}
-	if !selected && row.Clicked() {
+	onClick := func() {
 		a.settingsDraft.ThemeMode = mode
-		a.invalidate()
+		a.sigs.draftThemeMode.Set(mode)
+		a.sigs.themeMode.Set(mode)
 	}
+	ui.Show(func() bool { return a.sigs.draftThemeMode.Get() == mode }, func() {
+		ui.Column().Key("theme-card-sel-"+mode).
+			Style(s.Grow(1), s.Background(s.Palette.Accent.Alpha(0.11)), s.BorderWidth(2), s.BorderColor(s.Palette.Accent), s.Radius(10), s.Padding(14, 10), s.Gap(6), s.Align(s.Center)).
+			OnClick(onClick).
+			Children(func() {
+				ui.Icon(icon).Style(s.FontSize(22), s.TextColor(s.Palette.Accent))
+				ui.Text(label).Style(s.FontSize(13), s.FontWeight(s.Bold))
+			})
+	}, func() {
+		ui.Column().Key("theme-card-"+mode).
+			Style(s.Grow(1), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Radius(10), s.Padding(14, 10), s.Gap(6), s.Align(s.Center)).
+			Material(glass.Glass{Clarity: 0.3}).
+			OnClick(onClick).
+			Children(func() {
+				ui.Icon(icon).Style(s.FontSize(22), s.TextColor(s.Palette.TextMuted))
+				ui.Text(label).Style(s.FontSize(13), s.FontWeight(s.Bold))
+			})
+	})
 }
 
-func techChip(c *ui.Context, label string) {
-	t := c.Theme()
-	ui.Row(c).Background(t.Surface).Border(1, t.Border).Radius(999).Padding(4, 10).Children(func() {
-		ui.Text(c, label).FontSize(11).TextColor(t.TextMuted)
+func techChip(label string) {
+	ui.Row().Style(s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Radius(999), s.Padding(4, 10)).Children(func() {
+		ui.Text(label).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
 	})
 }
 
 // toolsCardContent renders the path fields, health rows, and re-check action.
 // It is kept separate so the settings snapshot can render the card alone.
-func (a *App) toolsCardContent(c *ui.Context) {
-	t := c.Theme()
-	ui.Text(c, a.tr("settings.tools.pathsDesc")).FontSize(11).TextColor(t.TextMuted)
-	settingsLabeledInput(c, a.tr("settings.tools.ytdlpPath"), &a.settingsDraft.YtDlpPath, a.tr("settings.tools.autoPath"))
-	settingsLabeledInput(c, a.tr("settings.tools.ffmpegPath"), &a.settingsDraft.FFmpegPath, a.tr("settings.tools.autoPath"))
-	settingsLabeledInput(c, a.tr("settings.tools.ytdlpManifestURL"), &a.settingsDraft.YtDlpManifestURL, services.DefaultYtDlpManifestBaseURL)
-	if len(a.toolChecks) == 0 {
-		ui.Text(c, a.tr("settings.tools.checking")).FontSize(11).TextColor(t.TextMuted)
-	}
-	for _, check := range a.toolChecks {
-		a.toolStatusRow(c, check)
-	}
-	if a.toolInstallStatusRow(c) {
-		return
-	}
-	ui.Row(c).FillWidth().Gap(8).Children(func() {
-		if ui.Button(c, a.tr("settings.tools.updateYtDlp")).Clicked() {
-			a.startYtDlpUpdate(a.settingsDraftSnapshot().YtDlpManifestURL)
-		}
-		if ui.Button(c, a.tr("settings.tools.recheck")).Clicked() {
-			// Apply the paths currently shown in the form before probing, so
-			// "Check again" validates the value the user just typed rather than
-			// the last saved value. Saving still persists it.
-			a.appliedYtDlpPath = a.settingsDraft.YtDlpPath
-			a.appliedFFmpegPath = a.settingsDraft.FFmpegPath
-			tools.SetOverrides(a.settingsDraft.YtDlpPath, a.settingsDraft.FFmpegPath)
-			a.refreshToolChecks()
-		}
+func (a *App) toolsCardContent() {
+	a.ensureSignals()
+	ui.Text(a.trFn("settings.tools.pathsDesc")).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+	settingsLabeledInput(a.trFn("settings.tools.ytdlpPath"), a.sigs.draftYtDlpPath, a.trFn("settings.tools.autoPath"))
+	settingsLabeledInput(a.trFn("settings.tools.ffmpegPath"), a.sigs.draftFFmpegPath, a.trFn("settings.tools.autoPath"))
+	settingsLabeledInput(a.trFn("settings.tools.ytdlpManifestURL"), a.sigs.draftYtDlpManifestURL, services.DefaultYtDlpManifestBaseURL)
+	ui.Show(func() bool { return len(a.sigs.toolChecks.Get()) == 0 }, func() {
+		ui.Text(a.trFn("settings.tools.checking")).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+	}, func() {
+		ui.For(a.sigs.toolChecks, func(c tools.Check) string { return c.Name }, func(check tools.Check) {
+			a.toolStatusRow(check)
+		})
+	})
+	a.toolInstallStatusBlock()
+	ui.Show(func() bool { return !a.sigs.toolInstallRunning.Get() }, func() {
+		ui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+			ui.Button(a.trFn("settings.tools.updateYtDlp")).OnClick(func() {
+				a.syncSignalsToSettingsDraft()
+				a.startYtDlpUpdate(a.settingsDraftSnapshot().YtDlpManifestURL)
+			})
+			ui.Button(a.trFn("settings.tools.recheck")).OnClick(func() {
+				a.syncSignalsToSettingsDraft()
+				a.appliedYtDlpPath = a.settingsDraft.YtDlpPath
+				a.appliedFFmpegPath = a.settingsDraft.FFmpegPath
+				a.sigs.appliedYtDlpPath.Set(a.appliedYtDlpPath)
+				a.sigs.appliedFFmpegPath.Set(a.appliedFFmpegPath)
+				tools.SetOverrides(a.settingsDraft.YtDlpPath, a.settingsDraft.FFmpegPath)
+				a.refreshToolChecks()
+			})
+		})
 	})
 }
 
 // toolStatusRow shows one dependency with its effective version, where it came
 // from, and the bundled version when a newer system copy won.
-func (a *App) toolStatusRow(c *ui.Context, check tools.Check) {
+func (a *App) toolStatusRow(check tools.Check) {
+	c := ui.Current()
 	t := c.Theme()
-	ui.Column(c).FillWidth().Gap(3).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
-			ui.Text(c, check.Name).FontSize(13).Bold().Width(70)
-			ui.Column(c).Grow(1).Gap(1).Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.Gap(3)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10)).Children(func() {
+			ui.Text(check.Name).Style(s.FontSize(13), s.FontWeight(s.Bold), s.Width(70))
+			ui.Column().Style(s.Grow(1), s.Gap(1)).Children(func() {
 				version := check.Version
 				if version == "" {
 					version = "—"
@@ -499,31 +484,31 @@ func (a *App) toolStatusRow(c *ui.Context, check tools.Check) {
 				if source != "" {
 					label = a.tr("settings.tools.versionSource", map[string]any{"version": version, "source": source})
 				}
-				ui.Text(c, label).FontSize(12).TextColor(t.TextMuted).Ellipsis("…")
+				ui.Text(label).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.Ellipsis("…"))
 				if check.Path != "" {
-					ui.Text(c, check.Path).FontSize(11).TextColor(t.TextMuted).Ellipsis("…")
+					ui.Text(check.Path).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.Ellipsis("…"))
 				}
 				if check.BuiltinPath != "" && check.BuiltinVersion != "" && check.Path != check.BuiltinPath {
-					ui.Text(c, a.tr("settings.tools.builtinVersion", map[string]any{"version": check.BuiltinVersion})).FontSize(11).TextColor(t.TextMuted)
+					ui.Text(a.tr("settings.tools.builtinVersion", map[string]any{"version": check.BuiltinVersion})).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
 				}
 			})
 			status, color := a.toolStatusLabel(check, t)
-			ui.Row(c).Background(t.SurfaceHover).Border(1, t.Border).Radius(999).Padding(4, 10).Children(func() {
-				ui.Text(c, status).FontSize(11).Bold().TextColor(color)
+			ui.Row().Style(s.Background(s.Palette.SurfaceHover), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Radius(999), s.Padding(4, 10)).Children(func() {
+				ui.Text(status).Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(color))
 			})
 		})
 		if check.TimedOut {
-			ui.Text(c, a.tr("settings.tools.timedOutDetail")).FontSize(11).TextColor(t.TextMuted)
+			ui.Text(a.tr("settings.tools.timedOutDetail")).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
 		}
 		if check.Name == "ffmpeg" && !check.OK && !check.TimedOut {
 			hint := a.tr("settings.tools.ffmpegHint")
 			if runtime.GOOS == "darwin" {
 				hint = a.tr("settings.tools.ffmpegHintMac")
 			}
-			ui.Text(c, hint).FontSize(11).TextColor(t.TextMuted)
+			ui.Text(hint).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
 		}
 		if check.OverridePath != "" && !check.OverrideOK {
-			ui.Text(c, a.tr("settings.tools.overrideUnavailable", map[string]any{"path": check.OverridePath})).FontSize(11).TextColor(t.Danger)
+			ui.Text(a.tr("settings.tools.overrideUnavailable", map[string]any{"path": check.OverridePath})).Style(s.FontSize(11), s.TextColor(s.Palette.Danger))
 		}
 	})
 }

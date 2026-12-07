@@ -566,8 +566,8 @@ func TestProgressFractionUsesBytesOrPercentAndProcessingIsIndeterminate(t *testi
 
 func TestPlaylistEntryCheckboxCommitsSelection(t *testing.T) {
 	a := &App{selectedEntries: map[int]bool{}}
-	tester := ui.NewTester(func(c *ui.Context) {
-		a.playlistEntryCheckbox(c, 0)
+	tester := ui.NewTester(func() {
+		a.playlistEntryCheckbox(0)
 	}, 240, 48)
 	if err := tester.Click("playlist-entry-0"); err != nil {
 		t.Fatal(err)
@@ -583,8 +583,8 @@ func TestDashboardSearchEnterStartsAnalysis(t *testing.T) {
 		analyzeError: "previous error",
 		currentMedia: &models.MediaInfo{},
 	}
-	tester := ui.NewTester(func(c *ui.Context) {
-		a.dashboardSearch(c)
+	tester := ui.NewTester(func() {
+		a.dashboardSearch()
 	}, 800, 80)
 
 	if err := tester.Click("Video URL"); err != nil {

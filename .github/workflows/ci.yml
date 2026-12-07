@@ -30,7 +30,9 @@ jobs:
           CGO_ENABLED: "1"
         run: go test -race ./... -count=1
       - name: Vet
-        run: go vet ./...
+        run: |
+          go vet ./...
+          go tool mygo vet ./...
       - name: Build native app
         env:
           CGO_ENABLED: "0"
