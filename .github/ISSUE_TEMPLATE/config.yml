@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Releases & Changelog
+    url: https://github.com/fazi-gondal/video-downloader-mygo/releases
+    about: Check if your issue is already fixed in a newer release.

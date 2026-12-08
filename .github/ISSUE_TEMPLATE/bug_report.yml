@@ -1,0 +1,78 @@
+name: Bug Report
+description: Report a bug, crash, or unexpected behavior in Video Downloader
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting an issue! Please fill in the details below so we can reproduce and fix it quickly.
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: A clear and concise description of the bug.
+      placeholder: Tell us what you saw...
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: How can we reproduce the behavior?
+      placeholder: |
+        1. Paste URL '...'
+        2. Select format/mode '...'
+        3. Click '...'
+        4. See error
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What did you expect to happen instead?
+    validations:
+      required: false
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating System
+      options:
+        - Windows (amd64)
+        - Windows (arm64)
+        - macOS (Apple Silicon)
+        - macOS (Intel)
+        - Linux (amd64)
+        - Linux (arm64)
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: App Version
+      description: Check About or the release tag you installed.
+      placeholder: e.g. v3.4.0
+    validations:
+      required: true
+
+  - type: input
+    id: tools
+    attributes:
+      label: yt-dlp / FFmpeg versions (optional)
+      description: Available under Settings → Tools.
+      placeholder: e.g. yt-dlp 2026.xx.xx (bundled), ffmpeg 7.x
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots
+      description: Paste any error messages, terminal output, or screenshots (remove personal info/URLs if needed).
+      render: shell
+    validations:
+      required: false
