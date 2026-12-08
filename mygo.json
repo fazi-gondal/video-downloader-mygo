@@ -15,5 +15,21 @@
   },
   "linux": {
     "maintainer": "Fazi Gondal <nextinpk@gmail.com>"
+  },
+  "android": {
+    "minSdk": 26,
+    "permissions": [
+      "READ_MEDIA_VIDEO",
+      "READ_MEDIA_AUDIO",
+      "POST_NOTIFICATIONS"
+    ],
+    "extractNativeLibs": true
+  },
+  "ios": {
+    "minimumSystemVersion": "17.0",
+    "orientations": ["portrait", "landscape"],
+    "infoPlist": {
+      "NSPhotoLibraryAddUsageDescription": "Save downloaded videos and audio to your Photos library."
+    }
   }
 }
