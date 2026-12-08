@@ -313,5 +313,19 @@
   "setup.ytdlpUpToDate": "yt-dlp 已是最新（{version}）。",
   "setup.ytdlpUpdated": "yt-dlp 已更新到 {version}。",
   "setup.manifestUnavailable": "无法读取 yt-dlp 更新源，请检查设置 → 工具状态里的地址。",
-  "setup.manifestInvalid": "yt-dlp 更新清单无效或签名不匹配。"
+  "setup.manifestInvalid": "yt-dlp 更新清单无效或签名不匹配。",
+  "close.dialog.title": "下载需要注意",
+  "close.dialog.badge": "{count} 个进行中或已暂停",
+  "close.dialog.badgeFallback": "正在下载",
+  "close.dialog.message": "仍有下载正在进行或已暂停。您想如何处理？",
+  "close.dialog.detail": "“最小化到托盘”可让下载在后台继续运行。已暂停的下载可在下次打开应用时继续。",
+  "close.dialog.working": "正在处理下载…",
+  "close.dialog.keepDownloading": "继续下载",
+  "close.dialog.minimizeToTray": "最小化到托盘",
+  "close.dialog.pauseAndClose": "暂停并关闭",
+  "close.dialog.cancelAll": "取消下载并关闭",
+  "close.dialog.errPause": "无法暂停下载：{err}",
+  "close.dialog.errSave": "无法保存已暂停的下载：{err}",
+  "close.dialog.errStop": "无法停止下载：{err}",
+  "close.dialog.errClear": "无法清除下载恢复数据：{err}"
 }

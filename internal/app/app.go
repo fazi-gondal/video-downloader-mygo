@@ -80,6 +80,10 @@ type App struct {
 	resumeStore               *services.ResumeStore
 	closePrompting            atomic.Bool
 	closeApproved             atomic.Bool
+	closeDialogOpen           bool
+	closeDialogBusy           bool
+	closeDialogErr            string
+	closeDialogCount          int
 	trayMu                    sync.Mutex
 	tray                      *mygo.Tray
 	updaterEnabled            bool
@@ -468,76 +472,253 @@ func (a *App) handleWindowClose(e *mygo.CloseEvent) {
 	if !a.closePrompting.CompareAndSwap(false, true) {
 		return
 	}
-	go a.promptCloseWithDownloads()
+	a.updateOnMain(a.openCloseDialog)
+}
+
+func (a *App) unfinishedDownloadsCount() int {
+	if a.manager == nil {
+		return 0
+	}
+	n := 0
+	for _, snapshot := range a.manager.Snapshots() {
+		if !snapshot.State.IsTerminal() {
+			n++
+		}
+	}
+	return n
 }
 
 func (a *App) hasUnfinishedDownloads() bool {
-	for _, snapshot := range a.manager.Snapshots() {
-		if !snapshot.State.IsTerminal() {
-			return true
-		}
-	}
-	return false
+	return a.unfinishedDownloadsCount() > 0
 }
 
-func (a *App) promptCloseWithDownloads() {
-	result, err := mygo.Dialog.Message(mygo.MessageOptions{
-		Parent:        a.window(),
-		Type:          mygo.MessageQuestion,
-		Title:         "Downloads need attention",
-		Message:       "Some downloads are active or paused. What would you like to do?",
-		Detail:        "\"Minimize to tray\" keeps downloads running in the background. Paused downloads can be resumed the next time you open the app.",
-		Buttons:       []string{"Keep downloading", "Minimize to tray", "Pause and close", "Cancel downloads and close"},
-		DefaultButton: 1,
-		CancelButton:  0,
-	})
-	if err != nil {
-		log.Println("close confirmation:", err)
-		a.closePrompting.Store(false)
+func (a *App) openCloseDialog() {
+	count := a.unfinishedDownloadsCount()
+	a.closeDialogCount = count
+	a.closeDialogErr = ""
+	a.closeDialogBusy = false
+	a.closeDialogOpen = true
+	a.ensureSignals()
+	a.sigs.closeDialogCount.Set(count)
+	a.sigs.closeDialogErr.Set("")
+	a.sigs.closeDialogBusy.Set(false)
+	a.sigs.closeDialogOpen.Set(true)
+}
+
+func (a *App) dismissCloseDialog() {
+	if a.closeDialogBusy {
 		return
 	}
+	a.closeDialogErr = ""
+	a.closeDialogOpen = false
+	a.ensureSignals()
+	a.sigs.closeDialogErr.Set("")
+	a.sigs.closeDialogOpen.Set(false)
+	a.closePrompting.Store(false)
+}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	switch result.Button {
-	case 1:
-		// Minimize to tray: hide the window and keep downloads running.
-		a.minimizeToTray()
-		return // do NOT set closeApproved; window is just hidden
-	case 2:
+func (a *App) closeMinimizeToTray() {
+	if a.closeDialogBusy {
+		return
+	}
+	a.closeDialogErr = ""
+	a.closeDialogOpen = false
+	a.ensureSignals()
+	a.sigs.closeDialogErr.Set("")
+	a.sigs.closeDialogOpen.Set(false)
+	a.minimizeToTray() // resets closePrompting; does NOT set closeApproved
+}
+
+func (a *App) setCloseDialogError(msg string) {
+	a.updateOnMain(func() {
+		a.closeDialogBusy = false
+		a.closeDialogErr = msg
+		a.ensureSignals()
+		a.sigs.closeDialogBusy.Set(false)
+		a.sigs.closeDialogErr.Set(msg)
+	})
+}
+
+func (a *App) finishApprovedClose() {
+	a.closeApproved.Store(true)
+	a.updateOnMain(func() {
+		a.closeDialogBusy = false
+		a.closeDialogOpen = false
+		a.ensureSignals()
+		a.sigs.closeDialogBusy.Set(false)
+		a.sigs.closeDialogOpen.Set(false)
+		if win := a.window(); win != nil {
+			win.Close()
+		}
+	})
+}
+
+func (a *App) closePauseAndQuit() {
+	if a.closeDialogBusy {
+		return
+	}
+	a.closeDialogBusy = true
+	a.closeDialogErr = ""
+	a.ensureSignals()
+	a.sigs.closeDialogBusy.Set(true)
+	a.sigs.closeDialogErr.Set("")
+
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
 		if err := a.manager.PauseAll(ctx); err != nil {
-			mygo.Dialog.Error("Could not pause downloads", err.Error())
-			a.closePrompting.Store(false)
+			a.setCloseDialogError(a.tr("close.dialog.errPause", map[string]any{"err": err.Error()}))
 			return
 		}
 		if err := a.persistResumableDownloads(); err != nil {
-			mygo.Dialog.Error("Could not save paused downloads", err.Error())
-			a.closePrompting.Store(false)
+			a.setCloseDialogError(a.tr("close.dialog.errSave", map[string]any{"err": err.Error()}))
 			return
 		}
-	case 3:
+		a.finishApprovedClose()
+	}()
+}
+
+func (a *App) closeCancelAndQuit() {
+	if a.closeDialogBusy {
+		return
+	}
+	a.closeDialogBusy = true
+	a.closeDialogErr = ""
+	a.ensureSignals()
+	a.sigs.closeDialogBusy.Set(true)
+	a.sigs.closeDialogErr.Set("")
+
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
 		a.manager.CancelAll()
 		if err := a.manager.WaitForTerminal(ctx); err != nil {
-			mygo.Dialog.Error("Could not stop downloads", err.Error())
-			a.closePrompting.Store(false)
+			a.setCloseDialogError(a.tr("close.dialog.errStop", map[string]any{"err": err.Error()}))
 			return
 		}
 		if a.resumeStore != nil {
 			if err := a.resumeStore.Save(nil); err != nil {
-				mygo.Dialog.Error("Could not clear download recovery data", err.Error())
-				a.closePrompting.Store(false)
+				a.setCloseDialogError(a.tr("close.dialog.errClear", map[string]any{"err": err.Error()}))
 				return
 			}
 		}
-	default:
-		a.closePrompting.Store(false)
-		return
-	}
+		a.finishApprovedClose()
+	}()
+}
 
-	a.closeApproved.Store(true)
-	if win := a.window(); win != nil {
-		win.Close()
-	}
+// closeConfirmDialog renders the close-with-active-downloads modal using the
+// project's Nocturnal Studio typography, glass card surface, and button hierarchy.
+func (a *App) closeConfirmDialog() {
+	a.ensureSignals()
+	ui.DialogBase(a.sigs.closeDialogOpen, func(backdrop, panel ui.Element) {
+		backdrop.Style(style.Background(style.RGBA(0, 0, 0, 0.48)))
+		panel.Style(
+			style.Width(480),
+			style.MaxWidth(520),
+			style.BorderWidth(1),
+			style.BorderColor(style.Palette.Border),
+			style.Radius(16),
+			style.Padding(24, 28),
+			style.Gap(14),
+		).Material(glass.Glass{Clarity: 0.25})
+
+		// ── Header: icon badge + title + active count pill ──────────────────
+		ui.Row().Style(style.Width(style.Fill), style.Gap(12), style.Align(style.Center)).Children(func() {
+			ui.Box().Style(
+				style.Width(44),
+				style.Height(44),
+				style.Background(style.Palette.Warning),
+				style.Radius(12),
+				style.Align(style.Center),
+				style.Justify(style.Center),
+			).Children(func() {
+				ui.Icon(appui.IconDownload).Style(style.FontSize(22), style.TextColor(style.RGB(255, 255, 255)))
+			})
+			ui.Column().Style(style.Grow(1), style.Gap(4)).Children(func() {
+				ui.Text(a.trFn("close.dialog.title")).Style(style.FontSize(18), style.FontWeight(style.Bold))
+				ui.Row().Style(
+					style.Background(style.Palette.SurfaceHover),
+					style.BorderWidth(1),
+					style.BorderColor(style.Palette.Border),
+					style.Radius(999),
+					style.Padding(3, 10),
+					style.AlignSelf(style.Start),
+				).Children(func() {
+					ui.Text(func() string {
+						_ = a.sigs.lang.Get()
+						count := a.sigs.closeDialogCount.Get()
+						if count > 0 {
+							return a.tr("close.dialog.badge", map[string]any{"count": count})
+						}
+						return a.tr("close.dialog.badgeFallback")
+					}).Style(style.FontSize(11), style.FontWeight(style.Bold), style.TextColor(style.Palette.TextMuted))
+				})
+			})
+		})
+
+		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(style.Palette.Border))
+
+		// ── Body: prompt message + detail card + optional error/busy ────────
+		ui.Text(a.trFn("close.dialog.message")).Style(style.FontSize(13), style.TextColor(style.Palette.Text))
+
+		ui.Column().Style(
+			style.Width(style.Fill),
+			style.Background(style.Palette.SurfaceHover),
+			style.BorderWidth(1),
+			style.BorderColor(style.Palette.Border),
+			style.Radius(10),
+			style.Padding(12, 14),
+			style.Gap(4),
+		).Children(func() {
+			ui.Text(a.trFn("close.dialog.detail")).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+		})
+
+		ui.Dynamic(func() {
+			_ = a.sigs.lang.Get()
+			errMsg := a.sigs.closeDialogErr.Get()
+			busy := a.sigs.closeDialogBusy.Get()
+
+			if errMsg != "" {
+				ui.Row().Style(
+					style.Width(style.Fill),
+					style.Background(style.Palette.Surface),
+					style.BorderWidth(1),
+					style.BorderColor(style.Palette.Danger),
+					style.Radius(10),
+					style.Padding(12, 14),
+				).Children(func() {
+					ui.Text(errMsg).Style(style.FontSize(12), style.TextColor(style.Palette.Danger), style.MaxWidth(440))
+				})
+			}
+
+			if busy {
+				ui.Row().Style(style.Width(style.Fill), style.Padding(4, 0), style.Gap(10), style.Align(style.Center)).Children(func() {
+					ui.Spinner()
+					ui.Text(a.tr("close.dialog.working")).Style(style.FontSize(13), style.TextColor(style.Palette.TextMuted))
+				})
+			}
+
+			ui.Column().Style(style.Width(style.Fill), style.Gap(8)).Children(func() {
+				ui.Row().Style(style.Width(style.Fill), style.Gap(8), style.Justify(style.End)).Children(func() {
+					ui.Button(a.tr("close.dialog.cancelAll")).
+						Disabled(busy).
+						Style(style.TextColor(style.Palette.Danger)).
+						OnClick(a.closeCancelAndQuit)
+					ui.Button(a.tr("close.dialog.pauseAndClose")).
+						Disabled(busy).
+						OnClick(a.closePauseAndQuit)
+				})
+				ui.Row().Style(style.Width(style.Fill), style.Gap(8), style.Justify(style.End)).Children(func() {
+					ui.Button(a.tr("close.dialog.keepDownloading")).
+						Disabled(busy).
+						OnClick(a.dismissCloseDialog)
+					ui.PrimaryButton(a.tr("close.dialog.minimizeToTray")).
+						Disabled(busy).
+						OnClick(a.closeMinimizeToTray)
+				})
+			})
+		})
+	})
 }
 
 // minimizeToTray hides the window and shows a system-tray icon so downloads
@@ -897,6 +1078,7 @@ func (a *App) View() {
 		})
 	})
 	a.updateDialog()
+	a.closeConfirmDialog()
 }
 
 func (a *App) topBar() {

@@ -203,3 +203,18 @@ func TestUpdateDialogSnapshot(t *testing.T) {
 	tt.Frame()
 	saveSnapshot(t, "update-dialog.png", tt)
 }
+
+func TestCloseDialogSnapshot(t *testing.T) {
+	a := &App{
+		lang:             "en",
+		closeDialogOpen:  true,
+		closeDialogCount: 2,
+	}
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		c.SetTheme(appui.NativeTheme(true))
+		a.closeConfirmDialog()
+	}, 900, 620)
+	tt.Frame()
+	saveSnapshot(t, "close-dialog.png", tt)
+}

@@ -118,6 +118,10 @@ type appSignals struct {
 	updateErr           *ui.Signal[string]
 	updateDownloaded    *ui.Signal[int64]
 	updateTotal         *ui.Signal[int64]
+	closeDialogOpen     *ui.Signal[bool]
+	closeDialogBusy     *ui.Signal[bool]
+	closeDialogErr      *ui.Signal[string]
+	closeDialogCount    *ui.Signal[int]
 }
 
 func (a *App) ensureSignals() {
@@ -239,6 +243,10 @@ func (a *App) ensureSignals() {
 	a.sigs.updateErr = ui.NewSignal(a.updateErr)
 	a.sigs.updateDownloaded = ui.NewSignal(a.updateDownloaded)
 	a.sigs.updateTotal = ui.NewSignal(a.updateTotal)
+	a.sigs.closeDialogOpen = ui.NewSignal(a.closeDialogOpen)
+	a.sigs.closeDialogBusy = ui.NewSignal(a.closeDialogBusy)
+	a.sigs.closeDialogErr = ui.NewSignal(a.closeDialogErr)
+	a.sigs.closeDialogCount = ui.NewSignal(a.closeDialogCount)
 }
 
 // syncSignals pushes App's plain-field state into reactive signals.
@@ -364,6 +372,10 @@ func (a *App) syncSettingsDraftToSignals() {
 	a.sigs.updateErr.Set(a.updateErr)
 	a.sigs.updateDownloaded.Set(a.updateDownloaded)
 	a.sigs.updateTotal.Set(a.updateTotal)
+	a.sigs.closeDialogOpen.Set(a.closeDialogOpen)
+	a.sigs.closeDialogBusy.Set(a.closeDialogBusy)
+	a.sigs.closeDialogErr.Set(a.closeDialogErr)
+	a.sigs.closeDialogCount.Set(a.closeDialogCount)
 }
 
 func (a *App) syncSignalsToSettingsDraft() {

@@ -313,5 +313,19 @@
   "setup.ytdlpUpToDate": "yt-dlp is up to date ({version}).",
   "setup.ytdlpUpdated": "yt-dlp updated to {version}.",
   "setup.manifestUnavailable": "Could not read the yt-dlp update source. Check the address in Settings → Tools.",
-  "setup.manifestInvalid": "The yt-dlp update manifest is not valid or its signature does not match."
+  "setup.manifestInvalid": "The yt-dlp update manifest is not valid or its signature does not match.",
+  "close.dialog.title": "Downloads need attention",
+  "close.dialog.badge": "{count} active or paused",
+  "close.dialog.badgeFallback": "Active downloads",
+  "close.dialog.message": "Some downloads are active or paused. What would you like to do?",
+  "close.dialog.detail": "\"Minimize to tray\" keeps downloads running in the background. Paused downloads can be resumed the next time you open the app.",
+  "close.dialog.working": "Updating downloads…",
+  "close.dialog.keepDownloading": "Keep downloading",
+  "close.dialog.minimizeToTray": "Minimize to tray",
+  "close.dialog.pauseAndClose": "Pause and close",
+  "close.dialog.cancelAll": "Cancel downloads and close",
+  "close.dialog.errPause": "Could not pause downloads: {err}",
+  "close.dialog.errSave": "Could not save paused downloads: {err}",
+  "close.dialog.errStop": "Could not stop downloads: {err}",
+  "close.dialog.errClear": "Could not clear download recovery data: {err}"
 }
