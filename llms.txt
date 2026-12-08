@@ -2,13 +2,13 @@
 
 Video Downloader for MyGo is a native Go desktop application for downloading and converting media through yt-dlp and FFmpeg. It is a rewrite of https://github.com/fazi-gondal/Video-Downloader.
 
-Current release: `v3.4.0`.
+Current release: `v3.5.0`.
 
 ## Stack
 
 - Go 1.27.3.
-- MyGo v0.11.1, pinned as `tool github.com/egoist/mygo/cmd/mygo` in `go.mod`.
-- Native MyGo UI; no web frontend or Bun build.
+- MyGo v1.0.0-beta.6, pinned as `tool github.com/egoist/mygo/cmd/mygo` in `go.mod`.
+- Native MyGo signal-based reactive UI (`ui` + `glass.Glass`); no web frontend or Bun build. Linux uses GTK 4 + Vulkan.
 - yt-dlp for extraction/downloads.
 - FFmpeg and FFprobe for merge, remux, subtitle embedding, conversion, and probing.
 
@@ -16,6 +16,7 @@ Current release: `v3.4.0`.
 
 ```bash
 go mod download
+go tool mygo vet .
 go test ./... -count=1
 go vet ./...
 go build ./...
@@ -45,11 +46,15 @@ Use `go tool mygo dev` for live development. Use `go tool mygo build -platform w
 - ARY Plus episode and series URLs are supported through native HLS/API handling, including platform redirects and DRM detection.
 - YouTube 360° media prefers equirectangular streams and excludes packed mesh formats.
 - YouTube downloads do not request browser cookies by default; cookie import is opt-in through Settings.
-- Pause/resume preserves partial downloads during the current app session.
+- Pause/resume preserves partial downloads during the current app session and across restarts (`downloads.json`).
+- Closing while downloads are active or paused opens a custom Nocturnal Studio modal with **Cancel downloads and close**, **Pause and close**, **Keep downloading**, and **Minimize to tray**.
+- Signed in-app auto-updates via `mygo.Updater` (`update-*.json` + `*.delta` assets from GitHub Releases) with a custom update dialog (version pill, release notes, download progress bar, skip version, relaunch), background startup checks, **Settings → Updates** toggles, and a tray menu trigger.
 
 ## Configuration
 
-Settings are stored under the platform application directory in `settings.json`. Fields include download directory, worker count, fragment concurrency, proxy, cookies browser, custom headers, rate limit, subtitle defaults, multi-audio defaults, thumbnail/metadata embedding, VP9 preference, keep-originals, and theme mode.
+Settings are stored under the platform application directory in `settings.json`. Fields include download directory, worker count, fragment concurrency, proxy, cookies browser, custom headers, rate limit, subtitle defaults, multi-audio defaults, thumbnail/metadata embedding, VP9 preference, keep-originals, theme mode, language, `yt-dlp`/`FFmpeg` paths, `ytdlp_manifest_url`, `aryplus_api_key`, and auto-update preferences (`disable_auto_update_checks`, `auto_download_updates`, `skipped_update_version`).
+
+`mygo.json` defines app identity, version (`3.5.0`), `updates` (`publicKey` + `github`), desktop packaging options, and `android` / `ios` target metadata for future mobile builds.
 
 See `README.md` for the complete field table and `BUILD.md` for packaging.
 
@@ -59,12 +64,15 @@ Bundled helpers are downloaded into `resources/<platform>/bin` by `scripts/fetch
 
 ## Source map
 
-- `internal/app`: UI shell, pages, thumbnails, settings/about views.
+- `internal/app`: UI shell, reactive signals (`signals.go`), pages, update modal (`update_view.go`), extractor/setup views, thumbnails, settings/about views.
+- `internal/config`: settings model and persistence (`settings.json`).
+- `internal/i18n`: localized string catalogs (`en`, `zh-Hans`).
 - `internal/models`: media, download, and conversion state.
 - `internal/services/ytdlp.go`: yt-dlp arguments, parsing, downloads.
 - `internal/services/download_manager.go`: worker queue and events.
 - `internal/services/ffmpeg.go`: conversion and probing.
 - `internal/services/history.go`: JSON history persistence.
-- `internal/tools/resolve.go`: bundled/PATH executable resolution.
+- `internal/tools/resolve.go`: bundled/PATH/app-managed executable resolution.
 - `internal/ui`: theme and embedded SVG icons.
+- `CODE_OF_CONDUCT.md` & `.github/`: community health files, issue/PR templates, CI, and signed release workflows.
 - `CHANGELOG.md`: user-visible release history.

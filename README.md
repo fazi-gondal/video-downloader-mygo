@@ -122,7 +122,7 @@ stream size, the app estimates it from bitrate and duration and displays `~`.
 
 - Concurrent worker queue with configurable worker count.
 - Pause, resume, cancel, retry, and clear-finished actions. Paused yt-dlp partial files are preserved and resumed instead of restarting from zero, including after closing and reopening the app.
-- Closing while downloads are pending or active prompts you to keep downloading, pause and close, or cancel downloads and close. Paused tasks reappear in the Downloads list on the next launch.
+- Closing while downloads are pending or active opens a custom Nocturnal Studio modal to **Keep downloading**, **Minimize to tray** (running in the background with a system-tray menu), **Pause and close**, or **Cancel downloads and close**. Paused tasks reappear in the Downloads list on the next launch.
 - Thumbnail cards with video/audio fallback icons.
 - Status pills for preparing, pending, downloading, processing, paused, completed, failed, and cancelled states.
 - Determinate progress from downloaded/total bytes or percentage.
@@ -143,16 +143,17 @@ stream size, the app estimates it from bitrate and duration and displays `~`.
 - Re-encode fallback when a remux is not safe.
 - Progress, cancellation, errors, output path, and show-in-folder action.
 
-### History, settings, and about
+### History, settings, updates, and about
 
 - JSON-backed history for completed, failed, and cancelled tasks.
-- History search and filters for all, video, audio, and errors.
+- History search and filters for `All`, `Video`, `Audio`, and `Error`.
 - Re-download, open-folder, delete-entry, refresh, and clear-all actions.
 - Re-download preserves the original resolution/frame-rate limits and selected
   format IDs. For older history entries, it reads the existing output's video
   height when that file is still available. If quality cannot be recovered, the
   app stops instead of silently queuing the best available quality.
-- Settings for download folder, concurrency, fragments, proxy, cookies, rate limiting, headers, subtitles, multi-audio, metadata, thumbnails, VP9, theme, and conversion defaults.
+- **In-app auto-updates** via `mygo.Updater`: signed GitHub release checks on startup (when enabled), **Settings → Updates** toggles (automatic checks and automatic downloads), and a **Check for Updates…** tray menu item. Available updates open a custom Nocturnal Studio modal with version comparison, release notes, download progress bar, **Skip version**, and one-click relaunch.
+- Settings for download folder, concurrency, fragments, proxy, cookies, rate limiting, headers, subtitles, multi-audio, metadata, thumbnails, VP9, theme, updates, and conversion defaults.
 - Glass-backed settings cards, including discrete performance sliders with
   current values shown.
 - Light, dark, and system theme choices.
@@ -164,7 +165,7 @@ stream size, the app estimates it from bitrate and duration and displays `~`.
 
 - Go **1.27.3** or a compatible Go 1.27 toolchain. The version is declared in `go.mod`.
 - Git.
-- MyGo CLI **v1.0.0-beta.4**, pinned as a Go tool in `go.mod` (Linux uses GTK 4 + Vulkan).
+- MyGo CLI **v1.0.0-beta.6**, pinned as a Go tool in `go.mod` (Linux uses GTK 4 + Vulkan).
 - A C compiler is not required for normal MyGo builds; CI sets `CGO_ENABLED=0`.
 
 ### Runtime requirements
@@ -460,6 +461,9 @@ Current settings fields are:
 | `ffmpeg_path` | string | Optional FFmpeg binary path; empty selects automatically. |
 | `ytdlp_manifest_url` | string | Optional yt-dlp update channel base URL; empty uses the project channel. |
 | `aryplus_api_key` | string | Optional user-provided ARY Plus API key; stored locally and excluded from exports. |
+| `disable_auto_update_checks` | boolean | Disable background app-update checks on startup. |
+| `auto_download_updates` | boolean | Automatically download available app updates after confirmation/check. |
+| `skipped_update_version` | string | App version dismissed via **Skip version** in the update dialog. |
 
 The Settings page is the preferred way to edit this file. It validates numeric ranges, proxy schemes, headers, cookies-browser input, subtitle languages, and theme values before writing.
 
@@ -472,11 +476,16 @@ The Settings page is the preferred way to edit this file. It validates numeric r
 ├── go.mod                          Go module and pinned MyGo CLI tool.
 ├── internal/
 │   ├── app/
-│   │   ├── app.go                  Root shell, pages, state, and UI behavior.
+│   │   ├── app.go                  Root shell, pages, tray, close modal, and UI behavior.
 │   │   ├── components.go           Shared cards, pills, and icon helpers.
+│   │   ├── extractor_view.go       Inline Home page-extractor card.
 │   │   ├── preferences_view.go     Refined Settings and About screens.
-│   │   └── thumbnail_loader.go      Bounded thumbnail HTTP/image loader.
+│   │   ├── setup_view.go           First-run yt-dlp/FFmpeg setup card.
+│   │   ├── signals.go              Reactive UI signals and state sync.
+│   │   ├── thumbnail_loader.go     Bounded thumbnail HTTP/image loader.
+│   │   └── update_view.go          In-app updater and Nocturnal Studio update modal.
 │   ├── config/                     Settings model and persistence.
+│   ├── i18n/                       Localized string catalogs (`en`, `zh-Hans`).
 │   ├── models/                     Media, download, and conversion models.
 │   ├── services/
 │   │   ├── ytdlp.go                Analysis, format parsing, and downloads.
@@ -489,8 +498,11 @@ The Settings page is the preferred way to edit this file. It validates numeric r
 │   └── ui/                         Theme and embedded SVG icons.
 ├── resources/                      Shared and platform-specific resources.
 ├── scripts/fetch-tools.sh          Helper binary downloader.
-├── .github/workflows/ci.yml        Test, vet, and Linux packaging smoke build.
-├── .github/workflows/release.yml   Tagged Windows/Linux/macOS release build.
+├── .github/
+│   ├── ISSUE_TEMPLATE/             Bug report and feature request forms.
+│   ├── PULL_REQUEST_TEMPLATE.md    Pull request checklist.
+│   └── workflows/                  CI, yt-dlp channel, and signed release workflows.
+├── CODE_OF_CONDUCT.md              Contributor Covenant Code of Conduct.
 └── BUILD.md                        Detailed development and packaging guide.
 ```
 
@@ -538,6 +550,7 @@ Run the same checks used by the project locally:
 ```bash
 go mod download
 go run .
+go tool mygo vet .
 go test ./... -count=1
 go vet ./...
 go build ./...
@@ -629,7 +642,8 @@ Check these first:
 - [resources/README.md](resources/README.md): resource layout and helper-binary behavior.
 - [.github/workflows/ci.yml](.github/workflows/ci.yml): test and packaging smoke checks.
 - [.github/workflows/release.yml](.github/workflows/release.yml): tagged multi-platform release workflow.
-- [mygo.json](mygo.json): application identity, version, output, and Linux package metadata.
+- [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md): Contributor Covenant Code of Conduct.
+- [mygo.json](mygo.json): application identity, version, updater config, desktop packaging, and mobile (`android`/`ios`) metadata.
 - [go.mod](go.mod): Go version, dependencies, and pinned MyGo CLI tool.
 
 ## Contributing
