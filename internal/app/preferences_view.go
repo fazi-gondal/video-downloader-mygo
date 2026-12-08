@@ -336,7 +336,7 @@ func (a *App) refinedAboutPage() {
 
 					// Version pill
 					ui.Row().Style(s.Background(s.Palette.SurfaceHover), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Radius(999), s.Padding(5, 14)).Children(func() {
-						ui.Text(a.trFn("v3.4.0 · Open-source media downloader")).Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(s.Palette.TextMuted))
+						ui.Text(a.trFn("v3.5.0 · Open-source media downloader")).Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(s.Palette.TextMuted))
 					})
 
 					// Update check button hidden from About menu; available in Settings → Updates.

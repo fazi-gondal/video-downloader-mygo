@@ -57,7 +57,7 @@ body:
     attributes:
       label: App Version
       description: Check About or the release tag you installed.
-      placeholder: e.g. v3.4.0
+      placeholder: e.g. v3.5.0
     validations:
       required: true
 

@@ -4,6 +4,41 @@ All notable user-visible changes are recorded here. Release tags use the version
 
 ## [Unreleased]
 
+## [3.5.0] - 2026-12-08
+
+### Added
+
+- **MyGo 1.0 UI engine (`v1.0.0-beta.6`)**: migrated the desktop UI to MyGo's
+  signal-based reactive engine, native `ui` controls, `glass.Glass` surfaces,
+  and updated `uivet` static checks.
+- **In-app auto-updates**: signed GitHub release updates via `mygo.Updater` with
+  a custom Nocturnal Studio update dialog (version comparison pill, release
+  notes, download progress bar, skip version, and one-click relaunch),
+  background startup checks, **Settings → Updates** toggles, tray menu check,
+  and signed release manifests (`update-*.json`, `*.delta`) in `release.yml`.
+- **Custom close confirmation dialog**: replaced the native OS close prompt
+  when downloads are active or paused with a Nocturnal Studio glass modal and a
+  2×2 action grid (**Cancel downloads and close**, **Pause and close**, **Keep
+  downloading**, **Minimize to tray**).
+- **Mobile target metadata**: added `android` and `ios` configuration sections
+  to `mygo.json` for future mobile builds.
+- **Community files**: added `CODE_OF_CONDUCT.md`, `.github/ISSUE_TEMPLATE/`
+  (`bug_report.yml`, `feature_request.yml`, `config.yml`), and
+  `.github/PULL_REQUEST_TEMPLATE.md`.
+
+### Changed & Fixed
+
+- Replaced the `"←"` text back button on Download options with an SVG
+  `IconArrowLeft` button.
+- Capitalized the `"All"` filter pill on History and added spacing between the
+  **Refresh** and **Clear all** buttons.
+- Removed the redundant update button from the About card (updates remain in
+  **Settings → Updates** and the tray menu).
+- Fixed a reactive signal-write warning on initial History page load by
+  synchronizing `historyEntries` and `historyLoaded` via `updateOnMain`.
+- Replaced `c.Theme()` calls in `toolStatusRow` / `setupToolRow` with
+  `s.Palette` so tool status badges stay reactive across theme switches.
+
 ## [3.4.0] - 2026-12-03
 
 ### Added

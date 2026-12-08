@@ -28,7 +28,7 @@ const (
 	updateUnavailable
 )
 
-const appVersionTag = "v3.4.0"
+const appVersionTag = "v3.5.0"
 
 // EnableUpdater connects in-app updates using mygo.Updater and schedules a
 // quiet background check shortly after startup when enabled in settings.
