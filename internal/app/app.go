@@ -699,21 +699,24 @@ func (a *App) closeConfirmDialog() {
 			}
 
 			ui.Column().Style(style.Width(style.Fill), style.Gap(8)).Children(func() {
-				ui.Row().Style(style.Width(style.Fill), style.Gap(8), style.Justify(style.End)).Children(func() {
+				ui.Row().Style(style.Width(style.Fill), style.Gap(10)).Children(func() {
 					ui.Button(a.tr("close.dialog.cancelAll")).
 						Disabled(busy).
-						Style(style.TextColor(style.Palette.Danger)).
+						Style(style.Grow(1), style.TextColor(style.Palette.Danger)).
 						OnClick(a.closeCancelAndQuit)
 					ui.Button(a.tr("close.dialog.pauseAndClose")).
 						Disabled(busy).
+						Style(style.Grow(1)).
 						OnClick(a.closePauseAndQuit)
 				})
-				ui.Row().Style(style.Width(style.Fill), style.Gap(8), style.Justify(style.End)).Children(func() {
+				ui.Row().Style(style.Width(style.Fill), style.Gap(10)).Children(func() {
 					ui.Button(a.tr("close.dialog.keepDownloading")).
 						Disabled(busy).
+						Style(style.Grow(1)).
 						OnClick(a.dismissCloseDialog)
 					ui.PrimaryButton(a.tr("close.dialog.minimizeToTray")).
 						Disabled(busy).
+						Style(style.Grow(1)).
 						OnClick(a.closeMinimizeToTray)
 				})
 			})
