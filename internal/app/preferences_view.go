@@ -339,9 +339,10 @@ func (a *App) refinedAboutPage() {
 						ui.Text(a.trFn("v3.4.0 · Open-source media downloader")).Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(s.Palette.TextMuted))
 					})
 
-					ui.Button(a.trFn("settings.updates.check")).OnClick(func() {
-						a.checkForUpdates()
-					})
+					// Update check button hidden from About menu; available in Settings → Updates.
+					// ui.Button(a.trFn("settings.updates.check")).OnClick(func() {
+					// 	a.checkForUpdates()
+					// })
 
 					// Description
 					ui.Text(a.trFn("Download, convert, and organize media from YouTube, TikTok, Instagram, X, ARY Plus, and more. Native Go desktop app — fast, lightweight, no Electron.")).

@@ -2144,10 +2144,24 @@ func (a *App) configPage() {
 	ui.Column().Style(style.Grow(1), style.Width(style.Fill), style.Gap(0)).Children(func() {
 		// ── fixed header ──────────────────────────────────────────────
 		ui.Row().Style(style.Width(style.Fill), style.Padding(0, 0, 10, 0), style.Align(style.Center), style.Gap(10)).Children(func() {
-			ui.Button(a.trFn("←")).OnClick(func() {
-				a.page = PageDashboard
-				a.sigs.page.Set(PageDashboard)
-			})
+			ui.Row().Key("config-back").
+				Style(
+					style.Width(36),
+					style.Height(36),
+					style.Background(style.Palette.Surface),
+					style.BorderWidth(1),
+					style.BorderColor(style.Palette.Border),
+					style.Radius(8),
+					style.Align(style.Center),
+					style.Justify(style.Center),
+				).
+				OnClick(func() {
+					a.page = PageDashboard
+					a.sigs.page.Set(PageDashboard)
+				}).
+				Children(func() {
+					ui.Icon(appui.IconArrowLeft).Style(style.FontSize(16), style.TextColor(style.Palette.Text))
+				})
 			ui.Column().Style(style.Gap(2), style.Grow(1)).Children(func() {
 				ui.Dynamic(func() {
 					if m := a.sigs.currentMedia.Get(); m != nil {
@@ -2989,7 +3003,7 @@ func (a *App) downloadsPage() {
 		})
 	}, func() {
 		ui.Column().Style(style.Grow(1), style.Gap(12)).Children(func() {
-			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
+			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(8)).Children(func() {
 				ui.Text(func() string {
 					_ = a.sigs.lang.Get()
 					active, queued, paused, finished := 0, 0, 0, 0
@@ -3564,7 +3578,7 @@ func (a *App) historyPage() {
 		}
 
 		ui.Column().Style(style.Grow(1), style.Gap(12)).Children(func() {
-			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
+			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(8)).Children(func() {
 				ui.Text(func() string {
 					_ = a.sigs.lang.Get()
 					return a.tr("history.count", map[string]any{"n": len(a.sigs.historyEntries.Get())})
@@ -3593,10 +3607,7 @@ func (a *App) historyPage() {
 					curFilter := a.sigs.historyFilter.Get()
 					for _, filter := range []string{"all", "video", "audio", "error"} {
 						filter := filter
-						label := filter
-						if filter != "all" {
-							label = strings.Title(filter)
-						}
+						label := strings.Title(filter)
 						a.toggleBtn("history-"+filter, label, curFilter == filter || (curFilter == "" && filter == "all"), func() {
 							a.historyFilter = filter
 							a.sigs.historyFilter.Set(filter)
