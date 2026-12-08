@@ -494,8 +494,6 @@ func (a *App) toolsCardContent() {
 // toolStatusRow shows one dependency with its effective version, where it came
 // from, and the bundled version when a newer system copy won.
 func (a *App) toolStatusRow(check tools.Check) {
-	c := ui.Current()
-	t := c.Theme()
 	ui.Column().Style(s.Width(s.Fill), s.Gap(3)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10)).Children(func() {
 			ui.Text(check.Name).Style(s.FontSize(13), s.FontWeight(s.Bold), s.Width(70))
@@ -517,7 +515,7 @@ func (a *App) toolStatusRow(check tools.Check) {
 					ui.Text(a.tr("settings.tools.builtinVersion", map[string]any{"version": check.BuiltinVersion})).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
 				}
 			})
-			status, color := a.toolStatusLabel(check, t)
+			status, color := a.toolStatusLabel(check)
 			ui.Row().Style(s.Background(s.Palette.SurfaceHover), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Radius(999), s.Padding(4, 10)).Children(func() {
 				ui.Text(status).Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(color))
 			})

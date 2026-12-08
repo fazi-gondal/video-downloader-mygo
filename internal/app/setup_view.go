@@ -68,8 +68,6 @@ func (a *App) setupCard() {
 }
 
 func (a *App) setupToolRow(check tools.Check) {
-	c := ui.Current()
-	t := c.Theme()
 	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10)).Children(func() {
 		ui.Text(check.Name).Style(s.FontSize(13), s.FontWeight(s.Bold), s.Width(70))
 		ui.Column().Style(s.Grow(1), s.Gap(1)).Children(func() {
@@ -86,7 +84,7 @@ func (a *App) setupToolRow(check tools.Check) {
 				ui.Text(check.Path).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.Ellipsis("…"))
 			}
 		})
-		status, color := a.toolStatusLabel(check, t)
+		status, color := a.toolStatusLabel(check)
 		ui.Row().Style(s.Background(s.Palette.SurfaceHover), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Radius(999), s.Padding(4, 10)).Children(func() {
 			ui.Text(status).Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(color))
 		})
@@ -233,16 +231,16 @@ func (a *App) toolSourceLabel(source string) string {
 	return ""
 }
 
-func (a *App) toolStatusLabel(check tools.Check, t *ui.Theme) (string, s.Color) {
+func (a *App) toolStatusLabel(check tools.Check) (string, s.Color) {
 	switch {
 	case check.OK:
-		return a.tr("settings.tools.available"), t.Success
+		return a.tr("settings.tools.available"), s.Palette.Success
 	case check.TimedOut:
-		return a.tr("settings.tools.timedOut"), t.Accent
+		return a.tr("settings.tools.timedOut"), s.Palette.Accent
 	case check.Path != "":
-		return a.tr("settings.tools.unavailable"), t.Danger
+		return a.tr("settings.tools.unavailable"), s.Palette.Danger
 	default:
-		return a.tr("settings.tools.missing"), t.Danger
+		return a.tr("settings.tools.missing"), s.Palette.Danger
 	}
 }
 
