@@ -3534,20 +3534,28 @@ func (a *App) historyPage() {
 		ui.Text(a.trFn("History unavailable")).Style(style.TextColor(style.Palette.Danger))
 		return
 	}
-	loadHistory := func() string {
+	loadHistory := func(syncSigs bool) string {
 		entries, err := a.history.List(200)
 		if err != nil {
 			return err.Error()
 		}
 		a.historyEntries = entries
 		a.historyLoaded = true
-		a.sigs.historyEntries.Set(slices.Clone(entries))
-		a.sigs.historyLoaded.Set(true)
+		if syncSigs {
+			a.sigs.historyEntries.Set(slices.Clone(entries))
+			a.sigs.historyLoaded.Set(true)
+		} else {
+			cloned := slices.Clone(entries)
+			a.updateOnMain(func() {
+				a.sigs.historyEntries.Set(cloned)
+				a.sigs.historyLoaded.Set(true)
+			})
+		}
 		return ""
 	}
 	initialErr := ""
 	if !a.historyLoaded {
-		initialErr = loadHistory()
+		initialErr = loadHistory(false)
 	}
 	historyErr := ui.NewSignal(initialErr)
 
@@ -3585,7 +3593,7 @@ func (a *App) historyPage() {
 				}).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
 				ui.Spacer().Style(style.Grow(1))
 				ui.Button(a.trFn("Refresh")).OnClick(func() {
-					if msg := loadHistory(); msg != "" {
+					if msg := loadHistory(true); msg != "" {
 						historyErr.Set(msg)
 					} else {
 						historyErr.Set("")
@@ -3701,7 +3709,7 @@ func (a *App) historyPage() {
 									if err := a.history.Delete(e.ID); err != nil {
 										a.showToast(a.tr("Could not delete history entry: ") + err.Error())
 									} else {
-										loadHistory()
+										loadHistory(true)
 									}
 								}).
 								Children(func() {
